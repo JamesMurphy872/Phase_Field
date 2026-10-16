@@ -1,0 +1,11 @@
+# simulation output
+output/
+*.jld2
+*.nc
+*.mp4
+*.png
+
+# editor/OS clutter
+.vscode/
+Thumbs.db
+desktop.ini
