@@ -14,7 +14,7 @@ const Lx = 5*R
 const Ly = 3*R
 
 # Set the grid size
-const Nx = 1024   # number of grid points in x-direction
+const Nx = 800   # number of grid points in x-direction
 const Ny = round(Int, Nx*Ly/Lx)  # number of grid points in y-direction
 const ε = 4/Nx   # nondim BL length scale balancing model and discretisation error, lifted from Hester et al
 # In order for volume penalisation to work, both ε and nondim damping timsecale η = Re*ε² must be small
@@ -49,7 +49,7 @@ set!(model, u = uᵢ, v = vᵢ, w = wᵢ)
 
 Δx  = Lx / Nx
 Δt₀ = min(τ/4, 0.5Δx/u₀, 0.5Δx^2/ν)
-simulation = Simulation(model, Δt = Δt₀, stop_iteration = 500)
+simulation = Simulation(model, Δt = Δt₀, stop_time = 0.5*Lx/u₀)
 conjure_time_step_wizard!(simulation, IterationInterval(10);
                           cfl = 0.5, diffusive_cfl = 0.5, max_Δt = τ / 4)
 
