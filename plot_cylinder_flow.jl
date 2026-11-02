@@ -10,6 +10,10 @@ times = ω_timeseries.times
 
 set_theme!(Theme(fontsize = 20))
 
+ωpeak = [maximum(abs, interior(ω_timeseries[n])) for n in eachindex(times)]
+ωfig = lines(times, ωpeak; axis = (yscale = log10, xlabel = "t", ylabel = "max |ω|"))
+save("omega_peak.png", ωfig)
+
 fig = Figure(size = (1500, 500))
 
 axis_kwargs = (xlabel = "x",

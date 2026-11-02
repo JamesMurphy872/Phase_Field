@@ -5,7 +5,6 @@ using Oceananigans
 using Printf
 using Oceananigans.Fields
 using JLD2
-using SpecialFunctions: erf
 
 # Set the domain size, cylinder radius, and velocity scale
 const R = 1e-2
@@ -26,12 +25,22 @@ grid = RectilinearGrid(size = (Nx, Ny),
 )
 
 r(x, y) = sqrt(x^2+y^2)
+
+using SpecialFunctions: erf
 Γ₁(r) = 0.5 * (1- erf(sqrt(π)*r)) # basic mask
 Γ₂(r, c=R) = r <= -c ? 1.0 : r >= c ? 0.0 : Γ₁((r/c)/sqrt(1-r^2/c^2)) # compactified
-Γ(x, y) = Γ₂((r(x,y)-R)/(3.8017928*ε)) # optimal zero shift scaling for mask
+δ = 3.8017928 # optimal zero shift scaling for compactified erf mask
+Γ(x, y) = Γ₂((r(x,y)-R)/(δ*ε)) 
+
+# # Γ := φ₀
+# δ = 2.64822828 # optimal zero shift scaling for tanh mask
+# Γ(x,y) = 0.5 * (1-tanh(2*(r(x,y)-R)/(δ*ε*R)))
+
+
+
 
 const ν = 1.05e-6 # kinematic viscosity  of water
-const τ = ε^2*Lx^2/ν # damping dimensional timescale
+const τ = ε^2*R^2/ν # damping dimensional timescale
 
 damping = Relaxation(rate = 1/τ, mask = Γ, target = 0)
 
@@ -49,7 +58,7 @@ set!(model, u = uᵢ, v = vᵢ, w = wᵢ)
 
 Δx  = Lx / Nx
 Δt₀ = min(τ/4, 0.5Δx/u₀, 0.5Δx^2/ν)
-simulation = Simulation(model, Δt = Δt₀, stop_time = 0.5*Lx/u₀)
+simulation = Simulation(model, Δt = Δt₀, stop_time = 2*Lx/u₀)
 conjure_time_step_wizard!(simulation, IterationInterval(10);
                           cfl = 0.5, diffusive_cfl = 0.5, max_Δt = τ / 4)
 
