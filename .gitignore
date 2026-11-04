@@ -4,6 +4,8 @@ output/
 *.nc
 *.mp4
 *.png
+*.err
+*.log
 
 # editor/OS clutter
 .vscode/

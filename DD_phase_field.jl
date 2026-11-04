@@ -1,19 +1,19 @@
-# Phase Field method numerical validation. Attempts to roughly replicate Hester et 
-# al 2020: "Improved phase-field models of melting and dissolution in multi-component 
+# Phase Field method numerical validation. Attempts to roughly replicate Hester et
+# al 2020: "Improved phase-field models of melting and dissolution in multi-component
 # flows" Section 4b
 
 using Oceananigans
 using Printf
-using Oceananigans.Fields
 using JLD2
 using Oceananigans.Operators
-# using Oceananigans.Grids: node
+using Oceananigans.Diagnostics: NaNChecker   # not exported at top level
 
 # Values taken from Table 1
 ε = 1e-2 # dimensional, highest test ε in paper
 ν = 1e-2
 κ = 1e-2
 μ = 1e-2
+γ = 1e-2
 L = 1
 m = 0.2
 N = 0
@@ -24,14 +24,14 @@ B = 1
 const Lx = 4
 const Nx = 512
 const Lz = 2
-const Δmin   = ε / 4          # spacing in the interface band
-const Δmax   = 0.015          # bulk spacing
-const l      = 0.15           # blend width; larger l → gentler stretching
-const β = 1.51044385 # 4/δ, where δ is optimal zero shift scaling for tanh mask
+const Δmin = ε / 4    # spacing in the interface band
+const Δmax = 0.015    # bulk spacing
+const h    = 0.15     # half-width of the fine band around z = 1
+const l    = 0.05     # blend width; must be ≪ h or the band never reaches Δmin
+const β = 1.51044385  # 4/δ, where δ is optimal zero shift scaling for tanh mask
 
-
-# Target spacing: Δmin inside [z1, z2], Δmax outside, tanh blend in between
-Δ(z) = Δmax - (Δmax - Δmin) * 0.5 * (tanh((z - 1 + l) / l) - tanh((z - 1 - l) / l))
+# Target spacing: Δmin inside [1 - h, 1 + h], Δmax outside, tanh blend of width l in between
+Δ(z) = Δmax - (Δmax - Δmin) * 0.5 * (tanh((z - 1 + h) / l) - tanh((z - 1 - h) / l))
 
 # March upward from z = 0, then rescale so the top face is exactly Lz
 function make_faces(Δ, Lz)
@@ -50,97 +50,109 @@ grid = RectilinearGrid(size = (Nx, Nz),
                        z = z_faces,
                        topology = (Periodic, Flat, Bounded))
 
-# Other BCs are default or smoothed
-@inline u_bcs = FieldBoundaryConditions(bottom = ValueBoundaryCondition(0))
+# No-slip at z = 0 and z = 2 (paper: "insulating no-slip boundary conditions at z = 0 and z = 2");
+# T, S and φ keep the default no-flux conditions
+u_bcs = FieldBoundaryConditions(top = ValueBoundaryCondition(0), bottom = ValueBoundaryCondition(0))
 
 @inline u_forcing_func(x, z, t, u, φ, p) = -p.ν*φ*u/(p.β*p.ε)^2
 @inline v_forcing_func(x, z, t, v, φ, p) = -p.ν*φ*v/(p.β*p.ε)^2
 @inline w_forcing_func(x, z, t, w, φ, p) = -p.ν*φ*w/(p.β*p.ε)^2
 @inline φ_forcing_func(x, z, t, φ, T, S, p) = -(6*p.κ/(5*p.L*p.ε^3))*φ*(1-φ)*(p.γ*(1-2φ) + p.ε*(T + p.m*S))
 
-
 @inline function ∂ₜφ(i, j, k, grid, clock, mf, p)
     φ    = @inbounds mf.φ[i, j, k]
     T    = @inbounds mf.T[i, j, k]
     S    = @inbounds mf.S[i, j, k]
-    return 6*p.γ*p.κ/(5*p.ε*p.L) * ∇²ᶜᶜᶜ(i, j, k, grid, mf.φ) + φ_forcing_func(0, 0, clock.time, φ, T, S, p) # automonous system allows dummy zeros
+    return 6*p.γ*p.κ/(5*p.ε*p.L) * ∇²ᶜᶜᶜ(i, j, k, grid, mf.φ) + φ_forcing_func(0, 0, clock.time, φ, T, S, p) # autonomous system allows dummy zeros
 end
 
 @inline T_forcing_func(i, j, k, grid, clock, mf, p) = p.L * ∂ₜφ(i, j, k, grid, clock, mf, p)
-
 
 @inline ∂xa∂xbᶠᶜᶜ(i, j, k, grid, a, b) = ∂xᶠᶜᶜ(i, j, k, grid, a) * ∂xᶠᶜᶜ(i, j, k, grid, b)
 @inline ∂za∂zbᶜᶜᶠ(i, j, k, grid, a, b) = ∂zᶜᶜᶠ(i, j, k, grid, a) * ∂zᶜᶜᶠ(i, j, k, grid, b)
 
 @inline function S_forcing_func(i, j, k, grid, clock, mf, p)
     ∇φ∇S = ℑxᶜᵃᵃ(i, j, k, grid, ∂xa∂xbᶠᶜᶜ, mf.φ, mf.S) +
-            ℑzᵃᵃᶜ(i, j, k, grid, ∂za∂zbᶜᶜᶠ, mf.φ, mf.S)
-     S    = @inbounds mf.S[i, j, k]
-     φ    = @inbounds mf.φ[i, j, k]
-     return (S*∂ₜφ(i, j, k, grid, clock, mf, p) - p.mu * ∇φ∇S)/(1-φ+p.δ)
+           ℑzᵃᵃᶜ(i, j, k, grid, ∂za∂zbᶜᶜᶠ, mf.φ, mf.S)
+    S    = @inbounds mf.S[i, j, k]
+    φ    = @inbounds mf.φ[i, j, k]
+    return (S*∂ₜφ(i, j, k, grid, clock, mf, p) - p.μ * ∇φ∇S)/(1-φ+p.δ)
 end
 
-
-p = (; ε, ν, κ, μ, L, m, N, B, β, δ)
+p = (; ε, ν, κ, μ, γ, L, m, N, B, β, δ)
 
 u_forcing = Forcing(u_forcing_func, parameters = p, field_dependencies=(:u, :φ))
 v_forcing = Forcing(v_forcing_func, parameters = p, field_dependencies=(:v, :φ))
 w_forcing = Forcing(w_forcing_func, parameters = p, field_dependencies=(:w, :φ))
 φ_forcing = Forcing(φ_forcing_func, parameters = p, field_dependencies=(:φ, :T, :S))
-T_forcing = Forcing(T_forcing_func, discrete_form=true, parameters=p)  
+T_forcing = Forcing(T_forcing_func, discrete_form=true, parameters=p)
 S_forcing = Forcing(S_forcing_func, discrete_form=true, parameters=p)
 
-# Add in coriolis later, here as placeholder for this test
-# DD is a lie, paper sets haline_contraction=0
+κφ = 6*γ*κ/(5*ε*L)   # effective φ diffusivity
+
 model = NonhydrostaticModel(grid;
               tracers = (:T, :S, :φ), # only valid naming convention when using SeawaterBuoyancy()
-              tracer_advection = (T = Centred(), S = Centred(), φ = nothing),
-              closure = ScalarDiffusivity(ν = ν, κ = (T = κ, S = μ, φ = 6*γ*κ/(5*ε*L))),
-              forcing=(u=u_forcing, v=v_forcing, w=w_forcing, T=T_forcing, S=S_forcing, φ=φ_forcing),
+              tracer_advection = (T = Centered(), S = Centered(), φ = nothing),
+              closure = ScalarDiffusivity(ν = ν, κ = (T = κ, S = μ, φ = κφ)),
+              forcing = (u=u_forcing, v=v_forcing, w=w_forcing, T=T_forcing, S=S_forcing, φ=φ_forcing),
               coriolis = FPlane(latitude = 0),
-              boundary_conditions = (u = u_bcs),
+              boundary_conditions = (; u = u_bcs),
               buoyancy = SeawaterBuoyancy(
                 gravitational_acceleration=1,
                 equation_of_state=LinearEquationOfState(
                     thermal_expansion=B, haline_contraction=B*N))
 )
 
+# Implicitly solve linear stiff terms:
+# closure = (HorizontalScalarDiffusivity(ν = ν, κ = κs),
+            #    VerticalScalarDiffusivity(
+            #     VerticallyImplicitTimeDiscretization(); ν = ν, κ = κs))
+# timestepper = :QuasiAdamsBashforth2
+
 u₀(x, z) = 0
 v₀(x, z) = 0
 w₀(x, z) = 0
 φ₀(x, z) = 0.5*(1 + tanh((z-1)/(2*ε)))
-T₀(x, z) = 1 − z + exp(25*((x − 2)^2 + (z − 0.5)^2))
-S₀(x, z) = 0.05 + (1 − 0.05)*0.5*(1 − tanh(10*(z − 0.5)))
+# The paper prints exp(+5²(...)), which reaches ~1e67 at the corners; a localised bump needs exp(-5²(...))
+T₀(x, z) = 1 - z + exp(-25*((x - 2)^2 + (z - 0.5)^2))
+S₀(x, z) = 0.05 + (1 - 0.05)*0.5*(1 - tanh(10*(z - 0.5)))
 
-set!(model, u = u₀, v =v₀, w = w₀, φ = φ₀, T = T₀, S = S₀)
+set!(model, u = u₀, v = v₀, w = w₀, φ = φ₀, T = T₀, S = S₀)
 
-# Δx  = Lx / Nx
-# Δt₀ = min(τ/4, 0.5Δx/u₀, 0.5Δx^2/ν)
-# simulation = Simulation(model, Δt = Δt₀, stop_time = 2*Lx/u₀)
-# conjure_time_step_wizard!(simulation, IterationInterval(10);
-#                           cfl = 0.5, diffusive_cfl = 0.5, max_Δt = τ / 4)
+τ = (β*ε)^2/ν
+Δx  = Lx / Nx
+Δz  = minimum_zspacing(grid)
+# Explicit RK3 + 2D diffusion is stable only for κΔt/Δ² ≲ 0.31, so use 0.2 on the smallest spacing
+Δt₀ = min(τ/4, 0.2*min(Δx, Δz)^2/max(ν, κ, μ, κφ))
+simulation = Simulation(model, Δt = Δt₀, stop_time = 2)
+conjure_time_step_wizard!(simulation, IterationInterval(10);
+                          cfl = 0.5, diffusive_cfl = 0.2, max_Δt = τ / 4)
 
-# function progress_message(sim)
-#     u = sim.model.velocities.u
-#     v = sim.model.velocities.v
-#     @info @sprintf("Iteration: %04d, time: %1.3f, Δt: %.2e, u = %.1e, v = %.1e",
-#                    iteration(sim), time(sim), sim.Δt, u, v)
-#     return nothing
-# end
+function progress_message(sim)
+    u, v, w = sim.model.velocities
+    T, S, φ = sim.model.tracers
+    @info @sprintf("Iteration: %04d, time: %1.3f, Δt: %.2e, max|u| = %.2e, max|w| = %.2e, max|T| = %.2e, max|S| = %.2e",
+                   iteration(sim), time(sim), sim.Δt,
+                   maximum(abs, u), maximum(abs, w), maximum(abs, T), maximum(abs, S))
+    return nothing
+end
 
-# add_callback!(simulation, progress_message, IterationInterval(100))
+add_callback!(simulation, progress_message, TimeInterval(0.05))
 
-# u, v, w = model.velocities
-# ω = ∂x(v) - ∂y(u)
-# s = sqrt(u^2 + v^2)
+u, v, w = model.velocities
+T, S, φ = model.tracers
 
-# filename = "cylinder_flow"
+# The default NaN checker only watches u; stop the run if φ, T or S go NaN too
+simulation.callbacks[:tracer_nan_checker] = Callback(NaNChecker(; fields = (; φ, T, S), erroring = true),
+                                                     IterationInterval(100))
 
-# simulation.output_writers[:fields] = JLD2Writer(model, (; ω, s); filename = filename * ".jld2",
-#                                                 schedule = IterationInterval(10),
-#                                                 overwrite_files = true)
+filename = "DD_phase_field"
 
-# run!(simulation)
+simulation.output_writers[:fields] = JLD2Writer(model, (; u, w, T, S, φ); filename = filename * ".jld2",
+                                                schedule = TimeInterval(0.02),
+                                                overwrite_files = true)
 
-# # After the simulation is different, plot the results and save a movie
-# include("plot_cylinder_flow.jl")
+run!(simulation)
+
+# After the simulation is done, plot the results and save a movie
+include("plot_DD_phase_field.jl")
