@@ -113,7 +113,6 @@ u₀(x, z) = 0
 v₀(x, z) = 0
 w₀(x, z) = 0
 φ₀(x, z) = 0.5*(1 + tanh((z-1)/(2*ε)))
-# The paper prints exp(+5²(...)), which reaches ~1e67 at the corners; a localised bump needs exp(-5²(...))
 T₀(x, z) = 1 - z + exp(-25*((x - 2)^2 + (z - 0.5)^2))
 S₀(x, z) = 0.05 + (1 - 0.05)*0.5*(1 - tanh(10*(z - 0.5)))
 
@@ -124,7 +123,7 @@ set!(model, u = u₀, v = v₀, w = w₀, φ = φ₀, T = T₀, S = S₀)
 Δz  = minimum_zspacing(grid)
 # Explicit RK3 + 2D diffusion is stable only for κΔt/Δ² ≲ 0.31, so use 0.2 on the smallest spacing
 Δt₀ = min(τ/4, 0.2*min(Δx, Δz)^2/max(ν, κ, μ, κφ))
-simulation = Simulation(model, Δt = Δt₀, stop_time = 2)
+simulation = Simulation(model, Δt = Δt₀, stop_time = 15)
 conjure_time_step_wizard!(simulation, IterationInterval(10);
                           cfl = 0.5, diffusive_cfl = 0.2, max_Δt = τ / 4)
 

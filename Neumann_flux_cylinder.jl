@@ -115,7 +115,7 @@ s = sqrt(u^2 + w^2)
 
 filename = "Neumann_flux_cylinder_flow"
 
-simulation.output_writers[:fields] = JLD2Writer(model, (; ω, s, T, S); filename = filename * ".jld2",
+simulation.output_writers[:fields] = JLD2Writer(model, (; ω, s, T, S, φ); filename = filename * ".jld2",
                                                 schedule = TimeInterval(0.02),
                                                 overwrite_files = true)
 

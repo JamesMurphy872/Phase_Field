@@ -12,6 +12,7 @@ backend = Nt > 20 ? InMemory(20) : InMemory()
 s_timeseries = FieldTimeSeries(filename * ".jld2", "s"; backend)
 T_timeseries = FieldTimeSeries(filename * ".jld2", "T"; backend)
 S_timeseries = FieldTimeSeries(filename * ".jld2", "S"; backend)
+φ_timeseries = FieldTimeSeries(filename * ".jld2", "φ"; backend)
 
 times = ω_timeseries.times
 
@@ -30,19 +31,29 @@ axis_kwargs = (xlabel = "x",
 ax_ω = Axis(fig[2, 1]; title = "Vorticity", axis_kwargs...)
 ax_s = Axis(fig[2, 2]; title = "Speed", axis_kwargs...)
 ax_T = Axis(fig[3, 1]; title = "Temperature", axis_kwargs...)
-ax_S = Axis(fig[3, 2]; title = "Salinity", axis_kwargs...)
+ax_S = Axis(fig[3, 2]; title = "Bulk Salinity", axis_kwargs...)
 
 n = Observable(1)
 
+grid = S_timeseries.grid
+xc = xnodes(grid, Center())
+zc = znodes(grid, Center())
+
+Sbulk = @lift Array(interior(Field((1 - φ_timeseries[$n]) * S_timeseries[$n]), :, 1, :))
 ω = @lift ω_timeseries[$n]
 s = @lift s_timeseries[$n]
 T = @lift T_timeseries[$n]
-S = @lift S_timeseries[$n]
+φ = @lift φ_timeseries[$n]
 
-CairoMakie.heatmap!(ax_ω, ω; colormap = :balance)
+CairoMakie.heatmap!(ax_S, xc, zc, Sbulk; colormap = :haline)
 CairoMakie.heatmap!(ax_s, s; colormap = :speed)
 CairoMakie.heatmap!(ax_T, T; colormap = :thermal)
 CairoMakie.heatmap!(ax_S, S; colormap = :haline)
+
+# Interface: the φ = 1/2 contour on every panel
+for ax in (ax_u, ax_w, ax_T, ax_S)
+    contour!(ax, φ; levels = [0.5], color = :black, linewidth = 1.5)
+end
 
 title = @lift "t = $(round(times[$n], digits=2))"
 Label(fig[1, 1:2], title, fontsize=24, tellwidth=false)

@@ -32,20 +32,25 @@ axis_kwargs = (xlabel = "x",
 ax_u = Axis(fig[2, 1]; title = "u", axis_kwargs...)
 ax_w = Axis(fig[2, 2]; title = "w", axis_kwargs...)
 ax_T = Axis(fig[3, 1]; title = "Temperature", axis_kwargs...)
-ax_S = Axis(fig[3, 2]; title = "Salinity", axis_kwargs...)
+ax_S = Axis(fig[3, 2]; title = "Bulk Salinity", axis_kwargs...)
 
 n = Observable(1)
 
+
+grid = S_timeseries.grid
+xc = xnodes(grid, Center())
+zc = znodes(grid, Center())
+
+Sbulk = @lift Array(interior(Field((1 - φ_timeseries[$n]) * S_timeseries[$n]), :, 1, :))
 u = @lift u_timeseries[$n]
 w = @lift w_timeseries[$n]
 T = @lift T_timeseries[$n]
-S = @lift S_timeseries[$n]
 φ = @lift φ_timeseries[$n]
 
+heatmap!(ax_S, xc, zc, Sbulk; colormap = :haline)
 heatmap!(ax_u, u; colormap = :balance)
-heatmap!(ax_w, w; colormap = :balance)   # w is signed, so use a diverging map
+heatmap!(ax_w, w; colormap = :balance) 
 heatmap!(ax_T, T; colormap = :thermal)
-heatmap!(ax_S, S; colormap = :haline)
 
 # Interface: the φ = 1/2 contour on every panel
 for ax in (ax_u, ax_w, ax_T, ax_S)
