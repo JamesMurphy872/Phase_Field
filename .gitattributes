@@ -1,0 +1,2 @@
+# Keep shell scripts with Unix line endings so sbatch accepts them
+*.sh text eol=lf

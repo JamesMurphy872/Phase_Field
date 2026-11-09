@@ -3,9 +3,8 @@ using Oceananigans, JLD2, CairoMakie
 # Set the filename (without the extension)
 filename = "DD_phase_field"
 
-# Simulation output is read from Data/; figures and animations go to Plots/ (both relative to the working directory)
-data_dir  = "Data"
-plots_dir = "Plots"
+data_dir  = "/cephfs/store/damtp/jm2746/Phase_Field/Data"
+plots_dir = "/cephfs/store/damtp/jm2746/Phase_Field/Plots"
 mkpath(plots_dir)
 
 fields_path    = joinpath(data_dir, filename * ".jld2")

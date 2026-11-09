@@ -150,7 +150,7 @@ simulation.callbacks[:tracer_nan_checker] = Callback(NaNChecker(; fields = (; φ
                                                      IterationInterval(100))
 
 filename = "DD_phase_field"
-data_dir = "Data"   # JLD2Writer creates it if needed
+data_dir = "/cephfs/store/damtp/jm2746/Phase_Field/Data"   # JLD2Writer creates it if needed
 
 simulation.output_writers[:fields] = JLD2Writer(model, (; u, w, T, S, φ); filename = filename * ".jld2",
                                                 dir = data_dir,
