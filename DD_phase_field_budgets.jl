@@ -90,17 +90,11 @@ T_forcing = Forcing(T_forcing_func, discrete_form=true, parameters=p)
 S_forcing = Forcing(S_forcing_func, discrete_form=true, parameters=p)
 
 κφ = 6*γ*κ/(5*ε*L)   # effective φ diffusivity
-κs = (T = κ, S = μ, φ = κφ)
-
-# Isotropic diffusion split in two: explicit in x, implicit (tridiagonal solve per column) in z,
-# so the fine Δz of the interface band no longer limits Δt
-closure = (HorizontalScalarDiffusivity(ν = ν, κ = κs),
-           VerticalScalarDiffusivity(VerticallyImplicitTimeDiscretization(); ν = ν, κ = κs))
 
 model = NonhydrostaticModel(grid;
               tracers = (:T, :S, :φ), # only valid naming convention when using SeawaterBuoyancy()
               tracer_advection = (T = Centered(), S = Centered(), φ = nothing),
-              closure,
+              closure = ScalarDiffusivity(ν = ν, κ = (T = κ, S = μ, φ = κφ )),
               forcing = (u=u_forcing, v=v_forcing, w=w_forcing, T=T_forcing, S=S_forcing, φ=φ_forcing),
               coriolis = FPlane(latitude = 0),
               boundary_conditions = (; u = u_bcs),
@@ -122,12 +116,12 @@ set!(model, u = u₀, v = v₀, w = w₀, φ = φ₀, T = T₀, S = S₀)
 
 τ = (β*ε)^2/ν
 Δx  = Lx / Nx
-
-diffusive_cfl = (topology(grid, 2) == Flat ? 0.5 : 0.25)
-Δt₀ = min(τ/4, diffusive_cfl*Δx^2/max(ν, κ, μ, κφ))
+Δz  = minimum_zspacing(grid)
+# Explicit RK3 + 2D diffusion is stable only for κΔt/Δ² ≲ 0.31, so use 0.2 on the smallest spacing
+Δt₀ = min(τ/4, 0.2*min(Δx, Δz)^2/max(ν, κ, μ, κφ))
 simulation = Simulation(model, Δt = Δt₀, stop_time = 15)
 conjure_time_step_wizard!(simulation, IterationInterval(10);
-                          cfl = 0.5, diffusive_cfl, max_Δt = τ / 4)
+                          cfl = 0.5, diffusive_cfl = 0.2, max_Δt = τ / 4)
 
 u, v, w = model.velocities
 T, S, φ = model.tracers
