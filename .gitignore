@@ -7,6 +7,8 @@ output/
 *.err
 *.log
 slurm-*.out
+/Data
+/Plots
 
 # editor/OS clutter
 .vscode/
