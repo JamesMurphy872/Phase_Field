@@ -115,7 +115,7 @@ simulation.callbacks[:tracer_nan_checker] = Callback(NaNChecker(; fields = (; T,
 s = sqrt(u^2 + w^2)
 
 filename = "Neumann_flux_cylinder_flow"
-data_dir = "/cephfs/store/damtp/jm2746/Phase_Field/Data"
+data_dir = "Data"
 mkpath(data_dir)   # jldsave below doesn't create it
 
 # φ never changes, so save it once instead of with every snapshot

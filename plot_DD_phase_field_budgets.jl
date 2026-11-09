@@ -3,8 +3,8 @@ using Oceananigans, JLD2, CairoMakie
 # Set the filename (without the extension)
 filename = "DD_phase_field"
 
-data_dir  = "/cephfs/store/damtp/jm2746/Phase_Field/Data"
-plots_dir = "/cephfs/store/damtp/jm2746/Phase_Field/Plots"
+data_dir  = "Data"
+plots_dir = "Plots"
 mkpath(plots_dir)
 
 fields_path    = joinpath(data_dir, filename * ".jld2")
