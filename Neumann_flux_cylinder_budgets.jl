@@ -19,6 +19,7 @@ Lz = 2
 κ = 1e-2
 μ = 1e-2
 δ = 1e-4
+L = 1   # only used in the ∫(T − Lφ) diagnostic; φ is fixed, so there is no latent heat here
 # N = 0
 # B = 1
 ε = 5e-3 # dimensional
@@ -114,12 +115,26 @@ simulation.callbacks[:tracer_nan_checker] = Callback(NaNChecker(; fields = (; T,
 s = sqrt(u^2 + w^2)
 
 filename = "Neumann_flux_cylinder_flow"
+data_dir = "Data"
+mkpath(data_dir)   # jldsave below doesn't create it
 
-simulation.output_writers[:fields] = JLD2Writer(model, (; ω, s, T, S, φ); filename = filename * ".jld2",
+# φ never changes, so save it once instead of with every snapshot
+jldsave(joinpath(data_dir, filename * "_phi.jld2"); φ = Array(interior(φ, :, 1, :)))
+
+simulation.output_writers[:fields] = JLD2Writer(model, (; ω, s, T, S); filename = filename * ".jld2",
+                                                dir = data_dir,
                                                 schedule = TimeInterval(0.02),
                                                 overwrite_files = true)
 
+# Heat and salt budgets: φ is fixed and T is unforced, so ∫(T − Lφ) should stay constant to round-off;
+# the drift of ∫(1 − φ)S measures salt leaking through the Neumann (no-flux) treatment at the cylinder edge
+simulation.output_writers[:integrals] = JLD2Writer(model, (; heat = Integral(T - L * φ), salt = Integral((1 - φ) * S));
+                                                   filename = filename * "_integrals.jld2",
+                                                   dir = data_dir,
+                                                   schedule = TimeInterval(0.01),
+                                                   overwrite_files = true)
+
 run!(simulation)
 
-# After the simulation is different, plot the results and save a movie
-include("plot_Neumann_flux_cylinder_flow.jl")
+# After the simulation is done, plot the results and save a movie
+include("plot_Neumann_flux_cylinder_flow_budgets.jl")

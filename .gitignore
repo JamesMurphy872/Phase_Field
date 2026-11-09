@@ -6,6 +6,7 @@ output/
 *.png
 *.err
 *.log
+slurm-*.out
 
 # editor/OS clutter
 .vscode/

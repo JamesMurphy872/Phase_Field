@@ -7,6 +7,7 @@ using Printf
 using JLD2
 using Oceananigans.Operators
 using Oceananigans.Diagnostics: NaNChecker   # not exported at top level
+using Oceananigans.Grids: topology           # not exported at top level
 
 # Values taken from Table 1
 ε = 1e-2 # dimensional, highest test ε in paper
@@ -89,11 +90,17 @@ T_forcing = Forcing(T_forcing_func, discrete_form=true, parameters=p)
 S_forcing = Forcing(S_forcing_func, discrete_form=true, parameters=p)
 
 κφ = 6*γ*κ/(5*ε*L)   # effective φ diffusivity
+κs = (T = κ, S = μ, φ = κφ)
+
+# Isotropic diffusion split in two: explicit in x, implicit (tridiagonal solve per column) in z,
+# so the fine Δz of the interface band no longer limits Δt
+closure = (HorizontalScalarDiffusivity(ν = ν, κ = κs),
+           VerticalScalarDiffusivity(VerticallyImplicitTimeDiscretization(); ν = ν, κ = κs))
 
 model = NonhydrostaticModel(grid;
               tracers = (:T, :S, :φ), # only valid naming convention when using SeawaterBuoyancy()
               tracer_advection = (T = Centered(), S = Centered(), φ = nothing),
-              closure = ScalarDiffusivity(ν = ν, κ = (T = κ, S = μ, φ = κφ)),
+              closure,
               forcing = (u=u_forcing, v=v_forcing, w=w_forcing, T=T_forcing, S=S_forcing, φ=φ_forcing),
               coriolis = FPlane(latitude = 0),
               boundary_conditions = (; u = u_bcs),
@@ -103,16 +110,11 @@ model = NonhydrostaticModel(grid;
                     thermal_expansion=B, haline_contraction=B*N))
 )
 
-# Implicitly solve linear stiff terms:
-# closure = (HorizontalScalarDiffusivity(ν = ν, κ = κs),
-            #    VerticalScalarDiffusivity(
-            #     VerticallyImplicitTimeDiscretization(); ν = ν, κ = κs))
-# timestepper = :QuasiAdamsBashforth2
-
 u₀(x, z) = 0
 v₀(x, z) = 0
 w₀(x, z) = 0
 φ₀(x, z) = 0.5*(1 + tanh((z-1)/(2*ε)))
+# The paper prints exp(+5²(...)), which reaches ~1e67 at the corners; a localised bump needs exp(-5²(...))
 T₀(x, z) = 1 - z + exp(-25*((x - 2)^2 + (z - 0.5)^2))
 S₀(x, z) = 0.05 + (1 - 0.05)*0.5*(1 - tanh(10*(z - 0.5)))
 
@@ -120,38 +122,55 @@ set!(model, u = u₀, v = v₀, w = w₀, φ = φ₀, T = T₀, S = S₀)
 
 τ = (β*ε)^2/ν
 Δx  = Lx / Nx
-Δz  = minimum_zspacing(grid)
-# Explicit RK3 + 2D diffusion is stable only for κΔt/Δ² ≲ 0.31, so use 0.2 on the smallest spacing
-Δt₀ = min(τ/4, 0.2*min(Δx, Δz)^2/max(ν, κ, μ, κφ))
+
+diffusive_cfl = (topology(grid, 2) == Flat ? 0.5 : 0.25)
+Δt₀ = min(τ/4, diffusive_cfl*Δx^2/max(ν, κ, μ, κφ))
 simulation = Simulation(model, Δt = Δt₀, stop_time = 15)
 conjure_time_step_wizard!(simulation, IterationInterval(10);
-                          cfl = 0.5, diffusive_cfl = 0.2, max_Δt = τ / 4)
+                          cfl = 0.5, diffusive_cfl, max_Δt = τ / 4)
+
+u, v, w = model.velocities
+T, S, φ = model.tracers
+
+# ∫(T − Lφ) dV is conserved by the continuous equations (no-flux walls, periodic x);
+# its drift measures the error from evaluating ∇²φ explicitly inside L∂ₜφ
+H = Field(Integral(T - L * φ))
+compute!(H)
+H₀ = H[1, 1, 1]
 
 function progress_message(sim)
     u, v, w = sim.model.velocities
     T, S, φ = sim.model.tracers
-    @info @sprintf("Iteration: %04d, time: %1.3f, Δt: %.2e, max|u| = %.2e, max|w| = %.2e, max|T| = %.2e, max|S| = %.2e",
+    compute!(H)
+    @info @sprintf("Iteration: %04d, time: %1.3f, Δt: %.2e, max|u| = %.2e, max|w| = %.2e, max|T| = %.2e, max|S| = %.2e, ΔH/H₀ = %.2e",
                    iteration(sim), time(sim), sim.Δt,
-                   maximum(abs, u), maximum(abs, w), maximum(abs, T), maximum(abs, S))
+                   maximum(abs, u), maximum(abs, w), maximum(abs, T), maximum(abs, S),
+                   (H[1, 1, 1] - H₀) / H₀)
     return nothing
 end
 
 add_callback!(simulation, progress_message, TimeInterval(0.05))
-
-u, v, w = model.velocities
-T, S, φ = model.tracers
 
 # The default NaN checker only watches u; stop the run if φ, T or S go NaN too
 simulation.callbacks[:tracer_nan_checker] = Callback(NaNChecker(; fields = (; φ, T, S), erroring = true),
                                                      IterationInterval(100))
 
 filename = "DD_phase_field"
+data_dir = "Data"   # JLD2Writer creates it if needed
 
 simulation.output_writers[:fields] = JLD2Writer(model, (; u, w, T, S, φ); filename = filename * ".jld2",
+                                                dir = data_dir,
                                                 schedule = TimeInterval(0.02),
                                                 overwrite_files = true)
+
+# Heat and salt budgets: both integrals are (approximately) conserved, so their drift measures leakage
+simulation.output_writers[:integrals] = JLD2Writer(model, (; heat = Integral(T - L * φ), salt = Integral((1 - φ) * S));
+                                                   filename = filename * "_integrals.jld2",
+                                                   dir = data_dir,
+                                                   schedule = TimeInterval(0.01),
+                                                   overwrite_files = true)
 
 run!(simulation)
 
 # After the simulation is done, plot the results and save a movie
-include("plot_DD_phase_field.jl")
+include("plot_DD_phase_field_budgets.jl")
