@@ -8,6 +8,13 @@ using JLD2
 using Oceananigans.Operators
 using Oceananigans.Diagnostics: NaNChecker   # not exported at top level
 using Oceananigans.Grids: topology           # not exported at top level
+using CUDA   # loads Oceananigans' CUDA extension so GPU() is available
+
+# Architecture: ARCH=GPU or ARCH=CPU forces a choice; otherwise use a GPU if a working one is visible
+const arch = let a = uppercase(get(ENV, "ARCH", CUDA.functional() ? "GPU" : "CPU"))
+    a == "GPU" ? GPU() : a == "CPU" ? CPU() : error("ARCH must be CPU or GPU, got $a")
+end
+@info "Running on $arch with $(Threads.nthreads()) Julia thread(s)"
 
 # Values taken from Table 1
 ε = 1e-2 # dimensional, highest test ε in paper
@@ -46,7 +53,7 @@ end
 z_faces = make_faces(Δ, Lz)
 Nz = length(z_faces) - 1
 
-grid = RectilinearGrid(size = (Nx, Nz),
+grid = RectilinearGrid(arch; size = (Nx, Nz),
                        x = (0, Lx),
                        z = z_faces,
                        topology = (Periodic, Flat, Bounded))
@@ -130,7 +137,7 @@ T, S, φ = model.tracers
 # its drift measures the error from evaluating ∇²φ explicitly inside L∂ₜφ
 H = Field(Integral(T - L * φ))
 compute!(H)
-H₀ = H[1, 1, 1]
+H₀ = sum(H)   # H is 1×1×1; sum returns its value without GPU scalar indexing
 
 function progress_message(sim)
     u, v, w = sim.model.velocities
@@ -139,7 +146,7 @@ function progress_message(sim)
     @info @sprintf("Iteration: %04d, time: %1.3f, Δt: %.2e, max|u| = %.2e, max|w| = %.2e, max|T| = %.2e, max|S| = %.2e, ΔH/H₀ = %.2e",
                    iteration(sim), time(sim), sim.Δt,
                    maximum(abs, u), maximum(abs, w), maximum(abs, T), maximum(abs, S),
-                   (H[1, 1, 1] - H₀) / H₀)
+                   (sum(H) - H₀) / H₀)
     return nothing
 end
 
@@ -149,7 +156,7 @@ add_callback!(simulation, progress_message, TimeInterval(0.05))
 simulation.callbacks[:tracer_nan_checker] = Callback(NaNChecker(; fields = (; φ, T, S), erroring = true),
                                                      IterationInterval(100))
 
-filename = "DD_phase_field"
+filename = "DD"
 data_dir = "Data"   # JLD2Writer creates it if needed
 
 simulation.output_writers[:fields] = JLD2Writer(model, (; u, w, T, S, φ); filename = filename * ".jld2",
@@ -167,4 +174,4 @@ simulation.output_writers[:integrals] = JLD2Writer(model, (; heat = Integral(T -
 run!(simulation)
 
 # After the simulation is done, plot the results and save a movie
-include("plot_DD_phase_field_budgets.jl")
+include("DD_plot.jl")

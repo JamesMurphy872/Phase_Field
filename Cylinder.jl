@@ -8,6 +8,13 @@ using Oceananigans.Fields
 using JLD2
 using Oceananigans.Operators
 using Oceananigans.Diagnostics: NaNChecker
+using CUDA   # loads Oceananigans' CUDA extension so GPU() is available
+
+# Architecture: ARCH=GPU or ARCH=CPU forces a choice; otherwise use a GPU if a working one is visible
+const arch = let a = uppercase(get(ENV, "ARCH", CUDA.functional() ? "GPU" : "CPU"))
+    a == "GPU" ? GPU() : a == "CPU" ? CPU() : error("ARCH must be CPU or GPU, got $a")
+end
+@info "Running on $arch with $(Threads.nthreads()) Julia thread(s)"
 
 # Set parameters
 const β = 1.51044385 # 4/δ*, where δ* is optimal zero shift scaling for tanh mask from Hester et al 2020a
@@ -33,7 +40,7 @@ const Nx = 1200   # number of grid points in x-direction
 const Nz = round(Int, Nx*Lz/Lx)  # number of grid points in y-direction
 
 # Construct a rectilinear grid that is periodic in x-direction and bounded in y-direction
-grid = RectilinearGrid(size = (Nx, Nz),
+grid = RectilinearGrid(arch; size = (Nx, Nz),
                        x = (-Lx/2, Lx/2), z = (-Lz/2, Lz/2),
                        topology = (Periodic, Flat, Bounded)
 )
@@ -114,12 +121,13 @@ simulation.callbacks[:tracer_nan_checker] = Callback(NaNChecker(; fields = (; T,
 ω = ∂z(u) - ∂x(w)
 s = sqrt(u^2 + w^2)
 
-filename = "Neumann_flux_cylinder_flow"
+filename = "Cylinder"
 data_dir = "Data"
 mkpath(data_dir)   # jldsave below doesn't create it
 
 # φ never changes, so save it once instead of with every snapshot
-jldsave(joinpath(data_dir, filename * "_phi.jld2"); φ = Array(interior(φ, :, 1, :)))
+# Copy the whole interior to the host before slicing so this also works on the GPU
+jldsave(joinpath(data_dir, filename * "_phi.jld2"); φ = Array(interior(φ))[:, 1, :])
 
 simulation.output_writers[:fields] = JLD2Writer(model, (; ω, s, T, S); filename = filename * ".jld2",
                                                 dir = data_dir,
@@ -137,4 +145,4 @@ simulation.output_writers[:integrals] = JLD2Writer(model, (; heat = Integral(T -
 run!(simulation)
 
 # After the simulation is done, plot the results and save a movie
-include("plot_Neumann_flux_cylinder_flow_budgets.jl")
+include("Cylinder_plot.jl")
