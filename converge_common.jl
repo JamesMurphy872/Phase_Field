@@ -1,0 +1,395 @@
+# Shared machinery for DD_converge.jl and Cylinder_converge.jl: run a cross sweep of (ε, δ),
+# measure salt leakage, estimate convergence orders, plot, and (once reference data exists)
+# compute L¹/L∞ errors. The including script first includes DD.jl or Cylinder.jl to define the
+# simulation function, which must accept the keywords passed in run_sweep and write
+# `data_dir/filename * "_final.jld2"`; results are read back from that file.
+
+using JLD2, Printf, CairoMakie
+
+#####
+##### Running the sweep
+#####
+
+"""Relative change |x₁ − x₀| / |x₀|."""
+relative_leakage(x0, x1) = abs(x1 - x0) / abs(x0)
+
+"""(ε, δ) pairs of a cross sweep: every ε at δ₀, plus every δ at ε₀."""
+cross_runs(ε_values, δ₀, ε₀, δ_values) =
+    unique(vcat([(Float64(ε), Float64(δ₀)) for ε in ε_values],
+                [(Float64(ε₀), Float64(δ)) for δ in δ_values]))
+
+run_name(prefix, ε, δ) = @sprintf("%s_eps=%.3e_delta=%.1e", prefix, ε, δ)
+final_path(dir, prefix, ε, δ) = joinpath(dir, run_name(prefix, ε, δ) * "_final.jld2")
+
+"""True if `path` holds a final snapshot of a run that reached `stop_time`."""
+function is_complete(path, stop_time)
+    isfile(path) || return false
+    try
+        return jldopen(path) do file
+            isapprox(file["stop_time"], stop_time) && isapprox(file["t"], stop_time; rtol = 1e-6)
+        end
+    catch
+        return false
+    end
+end
+
+"""
+Run `runfunc` for each (ε, δ) in `runs`, writing to `dir`. Runs that already finished with the
+same `stop_time` are skipped unless `overwrite`. Heat is tracked only for `heat_run`. A failing
+run (e.g. the NaN checker) is logged and the sweep carries on; returns the failed (ε, δ).
+"""
+function run_sweep(runfunc, prefix, runs; stop_time, dir, heat_run, overwrite = false)
+    failed = Tuple{Float64, Float64}[]
+    for (n, (ε, δ)) in enumerate(runs)
+        path = final_path(dir, prefix, ε, δ)
+        tag = @sprintf("[%d/%d] ε = %.3e, δ = %.1e", n, length(runs), ε, δ)
+        if !overwrite && is_complete(path, stop_time)
+            @info "$tag: already complete, skipping ($path)"
+            continue
+        end
+        @info "$tag: starting"
+        try
+            elapsed = @elapsed runfunc(; ε, δ, stop_time,
+                                         filename = run_name(prefix, ε, δ),
+                                         data_dir = dir,
+                                         field_interval = nothing,
+                                         integrals_interval = nothing,
+                                         track_heat = (ε, δ) == heat_run)
+            @info @sprintf("%s: finished in %.1f s", tag, elapsed)
+        catch err
+            err isa InterruptException && rethrow()
+            @error "$tag: failed" exception = (err, catch_backtrace())
+            push!(failed, (ε, δ))
+        end
+        GC.gc()
+    end
+    return failed
+end
+
+"""Salt leakage of every completed run, and heat leakage of `heat_run`."""
+function load_results(prefix, runs; stop_time, dir, heat_run)
+    ε = Float64[]
+    δ = Float64[]
+    salt = Float64[]
+    paths = String[]
+    heat = NaN
+    for (e, d) in runs
+        path = final_path(dir, prefix, e, d)
+        if !is_complete(path, stop_time)
+            @warn @sprintf("No complete output for ε = %.3e, δ = %.1e; leaving it out", e, d)
+            continue
+        end
+        jldopen(path) do file
+            push!(ε, e)
+            push!(δ, d)
+            push!(paths, path)
+            push!(salt, relative_leakage(file["salt0"], file["salt1"]))
+            if (e, d) == heat_run
+                if haskey(file, "heat0")
+                    heat = relative_leakage(file["heat0"], file["heat1"])
+                else
+                    @warn "Run $path has no heat integral (was it run with track_heat = false?)"
+                end
+            end
+        end
+    end
+    return (; ε, δ, salt, paths, heat, heat_run)
+end
+
+#####
+##### Convergence orders, tables and plots
+#####
+
+"""Least-squares slope of log y against log x over the points with x, y > 0 (NaN if < 2 points)."""
+function fit_order(x, y)
+    keep = (x .> 0) .& (y .> 0) .& isfinite.(y)
+    count(keep) < 2 && return NaN
+    lx = log.(x[keep])
+    ly = log.(y[keep])
+    mx = sum(lx) / length(lx)
+    my = sum(ly) / length(ly)
+    return sum((lx .- mx) .* (ly .- my)) / sum((lx .- mx) .^ 2)
+end
+
+"""(x, salt leakage) along one leg of the cross (`which = :ε` at δ₀, or `:δ` at ε₀), sorted by x."""
+function sweep(res, which, ε₀, δ₀)
+    sel = which == :ε ? res.δ .== δ₀ : res.ε .== ε₀
+    x = which == :ε ? res.ε[sel] : res.δ[sel]
+    y = res.salt[sel]
+    p = sortperm(x)
+    return x[p], y[p]
+end
+
+function print_summary(res, ε₀, δ₀)
+    for (which, fixed) in ((:ε, @sprintf("δ = %.1e", δ₀)), (:δ, @sprintf("ε = %.3e", ε₀)))
+        x, y = sweep(res, which, ε₀, δ₀)
+        println("\nSalt leakage vs $which at $fixed")
+        @printf("  %-10s  %-12s %s\n", which, "leakage", "local order")
+        for i in eachindex(x)
+            local_order = i == 1 ? "" : @sprintf("%.2f", log(y[i] / y[i-1]) / log(x[i] / x[i-1]))
+            @printf("  %.3e   %.3e    %s\n", x[i], y[i], local_order)
+        end
+        @printf("  fitted order: %.2f\n", fit_order(x, y))
+    end
+    @printf("\nHeat leakage at ε = %.3e, δ = %.1e: %.3e   (eps(Float64) = %.3e)\n\n",
+            res.heat_run..., res.heat, eps(Float64))
+    return nothing
+end
+
+"""Salt leakage vs ε (at δ₀) and vs δ (at ε₀) on log axes, with ∝x and ∝x² guides."""
+function plot_leakage(res, ε₀, δ₀, path; title)
+    fig = Figure(size = (1300, 720), fontsize = 18)
+    Label(fig[1, 1:2], title; fontsize = 20, tellwidth = false)
+
+    for (col, (which, fixed)) in enumerate(((:ε, @sprintf("δ = %.0e", δ₀)), (:δ, @sprintf("ε = %.0e", ε₀))))
+        name = string(which)
+        x, y = sweep(res, which, ε₀, δ₀)
+        ax = Axis(fig[2, col]; xscale = log10, yscale = log10, xlabel = name,
+                  ylabel = "relative salt leakage", title = "vs $name at $fixed")
+
+        keep = (y .> 0) .& isfinite.(y)
+        any(.!keep) && @warn "Leaving non-positive or non-finite salt leakage at $name = $(x[.!keep]) off the log plot"
+        x, y = x[keep], y[keep]
+        isempty(x) && continue
+
+        scatterlines!(ax, x, y; label = @sprintf("salt (fitted order %.2f)", fit_order(x, y)))
+        if length(x) ≥ 2
+            xs = [x[1], x[end]]
+            lines!(ax, xs, y[end] .* (xs ./ x[end]);      color = :gray,  linestyle = :dash, label = "∝ $name")
+            lines!(ax, xs, y[end] .* (xs ./ x[end]) .^ 2; color = :black, linestyle = :dash, label = "∝ $(name)²")
+        end
+        # Below the axis, so it never hides data
+        Legend(fig[3, col], ax; orientation = :horizontal, framevisible = false, tellwidth = false)
+    end
+
+    heat_text = isnan(res.heat) ? "Heat leakage: not available" :
+        @sprintf("Heat leakage |Δ∫(T − Lφ) dV| / |∫(T − Lφ) dV(0)| at ε = %.0e, δ = %.0e:  %.2e   (eps(Float64) = %.2e)",
+                 res.heat_run..., res.heat, eps(Float64))
+    Label(fig[4, 1:2], heat_text; tellwidth = false)
+
+    save(path, fig)
+    @info "Saved $path"
+    return fig
+end
+
+#####
+##### Comparison with reference data (placeholder until the data is fetched)
+#####
+
+# TODO(reference data): adapt load_reference once the reference data has been fetched.
+# Expected format of the reference .jld2 (nondimensional, same domain and coordinates as the sims):
+#   "t"                 :: Float64          time of the snapshot; must equal the sims' final time
+#   "x", "z"            :: Vector{Float64}  coordinates of the reference points (rectilinear, may be stretched)
+#   "T", "S", "u", "w"  :: Matrix{Float64}  fields at those points, size (length(x), length(z))
+#   "fluid"             :: BitMatrix        (optional) true where errors are measured, i.e. the fluid domain
+#   "φ"                 :: Matrix{Float64}  (optional) gives the fluid mask φ < 1/2 when "fluid" is absent
+#   "h"                 :: Vector{Float64}  (DD only) interface height at each x
+function load_reference(path)
+    if !isfile(path)
+        @warn "Reference data not found at $path; skipping L¹/L∞ error norms"
+        return nothing
+    end
+    return jldopen(path) do file
+        Dict{String, Any}(k => file[k] for k in keys(file))
+    end
+end
+
+"""
+Height of the φ = 1/2 level set in each column of `φ` (size Nx × Nz, `z` the cell-centre
+heights): linear interpolation between the lowest pair of cells that brackets 1/2. NaN if none.
+"""
+function interface_height(φ, z)
+    h = fill(NaN, size(φ, 1))
+    for i in axes(φ, 1)
+        for k in 1:size(φ, 2) - 1
+            a = φ[i, k] - 0.5
+            b = φ[i, k+1] - 0.5
+            if a == 0
+                h[i] = z[k]
+                break
+            elseif a * b < 0
+                h[i] = z[k] + a / (a - b) * (z[k+1] - z[k])
+                break
+            end
+        end
+    end
+    return h
+end
+
+# Index i and weight w with xq ≈ (1 − w) x[i] + w x[i+1], clamped to the end values outside x
+function bracket(x, xq)
+    i = clamp(searchsortedlast(x, xq), 1, length(x) - 1)
+    w = clamp((xq - x[i]) / (x[i+1] - x[i]), 0, 1)
+    return i, w
+end
+
+interp1d(x, f, xq) = map(xq) do q
+    i, w = bracket(x, q)
+    (1 - w) * f[i] + w * f[i+1]
+end
+
+# Bilinear interpolation of f (on the rectilinear grid x × z) to the points xq × zq. Points
+# outside the grid take the nearest edge value; across the periodic x seam this is a
+# half-cell approximation.
+function interp2d(x, z, f, xq, zq)
+    out = Matrix{Float64}(undef, length(xq), length(zq))
+    for (b, q) in enumerate(zq)
+        k, wz = bracket(z, q)
+        for (a, p) in enumerate(xq)
+            i, wx = bracket(x, p)
+            out[a, b] = (1 - wx) * (1 - wz) * f[i, k]   + wx * (1 - wz) * f[i+1, k] +
+                        (1 - wx) * wz       * f[i, k+1] + wx * wz       * f[i+1, k+1]
+        end
+    end
+    return out
+end
+
+# Widths of the cells centred on x (faces at midpoints, end cells mirrored)
+function cell_widths(x)
+    length(x) == 1 && return [1.0]
+    faces = vcat(x[1] - (x[2] - x[1]) / 2, (x[1:end-1] .+ x[2:end]) ./ 2, x[end] + (x[end] - x[end-1]) / 2)
+    return diff(faces)
+end
+
+"""(L¹, L∞) norms of `err` over `mask`: L¹ is the `weights`-weighted mean |err| (Hester et al. 2020b §4)."""
+function error_norms(err, weights, mask)
+    keep = mask .& isfinite.(err)
+    any(keep) || return (NaN, NaN)
+    a = abs.(err[keep])
+    w = weights[keep]
+    return sum(a .* w) / sum(w), maximum(a)
+end
+
+"""
+L¹ and L∞ errors against `ref` of each field in `fields` (and of the interface height h if
+`interface`) for the ε sweep at δ₀. Sim fields are interpolated onto the reference points.
+"""
+function reference_errors(res, ref, δ₀; fields = ("T", "S", "u", "w"), interface = false)
+    xr, zr = ref["x"], ref["z"]
+    weights = cell_widths(xr) .* cell_widths(zr)'
+
+    if haskey(ref, "fluid")
+        fluid = BitMatrix(ref["fluid"])
+    elseif haskey(ref, "φ")
+        fluid = ref["φ"] .< 0.5
+    else
+        @warn "Reference has neither \"fluid\" nor \"φ\"; measuring errors over the whole domain"
+        fluid = trues(length(xr), length(zr))
+    end
+
+    names = interface ? (fields..., "h") : fields
+    ε = Float64[]
+    L1 = Dict(n => Float64[] for n in names)
+    Linf = Dict(n => Float64[] for n in names)
+
+    sel = findall(res.δ .== δ₀)
+    for j in sel[sortperm(res.ε[sel])]
+        snap = jldopen(res.paths[j]) do file
+            Dict{String, Any}(k => file[k] for k in keys(file))
+        end
+        if !isapprox(snap["t"], ref["t"]; rtol = 1e-6)
+            @warn @sprintf("Run at ε = %.3e ends at t = %g but the reference is at t = %g; leaving it out",
+                           res.ε[j], snap["t"], ref["t"])
+            continue
+        end
+        push!(ε, res.ε[j])
+        for n in fields
+            f = interp2d(snap["x"], snap["z"], snap[n], xr, zr)
+            l1, linf = error_norms(f .- ref[n], weights, fluid)
+            push!(L1[n], l1)
+            push!(Linf[n], linf)
+        end
+        if interface
+            h = interp1d(snap["x"], interface_height(snap["φ"], snap["z"]), xr)
+            l1, linf = error_norms(h .- ref["h"], cell_widths(xr), trues(length(xr)))
+            push!(L1["h"], l1)
+            push!(Linf["h"], linf)
+        end
+    end
+    return (; ε, L1, Linf, names)
+end
+
+"""L¹ and L∞ errors vs ε on log axes, one line per field, with ∝ε and ∝ε² guides."""
+function plot_errors(errs, path; title)
+    fig = Figure(size = (1300, 750), fontsize = 18)
+    Label(fig[1, 1:2], title; fontsize = 20, tellwidth = false)
+
+    for (col, (norm, data)) in enumerate((("L¹", errs.L1), ("L∞", errs.Linf)))
+        ax = Axis(fig[2, col]; xscale = log10, yscale = log10, xlabel = "ε", ylabel = "$norm error",
+                  title = "$norm error vs ε")
+        anchors = Float64[]
+        for n in errs.names
+            y = data[n]
+            keep = (y .> 0) .& isfinite.(y)
+            any(keep) || continue
+            scatterlines!(ax, errs.ε[keep], y[keep];
+                          label = @sprintf("%s (fitted order %.2f)", n, fit_order(errs.ε[keep], y[keep])))
+            push!(anchors, y[keep][argmax(errs.ε[keep])])
+        end
+        isempty(anchors) && continue
+        xs = [minimum(errs.ε), maximum(errs.ε)]
+        y_ref = maximum(anchors)
+        lines!(ax, xs, y_ref .* (xs ./ xs[end]);      color = :gray,  linestyle = :dash, label = "∝ ε")
+        lines!(ax, xs, y_ref .* (xs ./ xs[end]) .^ 2; color = :black, linestyle = :dash, label = "∝ ε²")
+        # Below the axis, so it never hides data
+        Legend(fig[3, col], ax; orientation = :horizontal, nbanks = 3, framevisible = false, tellwidth = false)
+    end
+
+    save(path, fig)
+    @info "Saved $path"
+    return fig
+end
+
+#####
+##### Driver
+#####
+
+"""
+    run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, stop_time, data_dir, plots_dir,
+                    reference_path, interface = false, overwrite = false)
+
+Run the cross sweep (each ε at δ₀, each δ at ε₀) with `runfunc` (run_DD or run_Cylinder) into
+`data_dir/converge/`. Heat is tracked only in the run with the largest ε and δ. Then print and
+save the salt leakage (and that single heat leakage) to `data_dir/prefix_converge_summary.jld2`,
+plot it to `plots_dir/prefix_leakage.png`, and, if `reference_path` exists, plot L¹/L∞ errors
+to `plots_dir/prefix_errors.png`.
+"""
+function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, stop_time,
+                         data_dir, plots_dir, reference_path, interface = false,
+                         overwrite = parse(Bool, get(ENV, "OVERWRITE", "false")))
+
+    runs = cross_runs(ε_values, δ₀, ε₀, δ_values)
+    heat_run = (maximum(first.(runs)), maximum(last.(runs)))
+    heat_run in runs || push!(runs, heat_run)
+    dir = joinpath(data_dir, "converge")
+    mkpath(dir)
+    mkpath(plots_dir)
+
+    @info "$prefix convergence: $(length(runs)) runs to t = $stop_time; heat tracked at (ε, δ) = $heat_run"
+    failed = run_sweep(runfunc, prefix, runs; stop_time, dir, heat_run, overwrite)
+
+    res = load_results(prefix, runs; stop_time, dir, heat_run)
+    print_summary(res, ε₀, δ₀)
+
+    jldsave(joinpath(data_dir, prefix * "_converge_summary.jld2");
+            ε = res.ε, δ = res.δ, salt_leakage = res.salt,
+            heat_leakage = res.heat, heat_ε = heat_run[1], heat_δ = heat_run[2],
+            ε₀, δ₀, stop_time)
+
+    plot_leakage(res, ε₀, δ₀, joinpath(plots_dir, prefix * "_leakage.png");
+                 title = "$prefix: relative salt leakage |Δ∫(1 − φ)S dV| / ∫(1 − φ)S dV(0) at t = $stop_time")
+
+    ref = load_reference(reference_path)
+    if !isnothing(ref)
+        errs = reference_errors(res, ref, δ₀; interface)
+        if isempty(errs.ε)
+            @warn "No run matched the reference time; no error plot"
+        else
+            plot_errors(errs, joinpath(plots_dir, prefix * "_errors.png");
+                        title = @sprintf("%s: errors against reference at t = %g (δ = %.0e)", prefix, ref["t"], δ₀))
+        end
+    end
+
+    isempty(failed) || @warn "Failed runs (ε, δ): $failed"
+    return res
+end

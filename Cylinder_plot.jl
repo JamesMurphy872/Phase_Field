@@ -3,8 +3,8 @@ using Oceananigans, JLD2, CairoMakie
 # Set the filename (without the extension)
 filename = "Cylinder"
 
-data_dir  = "Data"
-plots_dir = "Plots"
+data_dir  = get(ENV, "DATA_DIR", "Data")
+plots_dir = get(ENV, "PLOTS_DIR", "Plots")
 mkpath(plots_dir)
 
 fields_path    = joinpath(data_dir, filename * ".jld2")
