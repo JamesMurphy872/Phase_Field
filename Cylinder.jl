@@ -201,8 +201,9 @@ function run_Cylinder(; ε = 5e-3, δ = 1e-4, stop_time = 2*Lx/U,
     host(f) = Array(interior(f))[:, 1, :]
     cpu_grid = on_architecture(CPU(), grid)
 
+    # save variables now that they've taken their final values
     final_path = joinpath(data_dir, filename * "_final.jld2")
-    jldopen(final_path, "w") do file
+    jldopen(final_path, "w") do file # apply anonymous function define by below lines to jldopen(final_path, "w"), referred to as file
         file["x"] = collect(xnodes(cpu_grid, Center()))
         file["z"] = collect(znodes(cpu_grid, Center()))
         file["t"] = time(simulation)

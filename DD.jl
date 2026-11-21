@@ -230,7 +230,8 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
     host(f) = Array(interior(f))[:, 1, :]
     cpu_grid = on_architecture(CPU(), grid)
 
-    final_path = joinpath(data_dir, filename * "_final.jld2")
+    # save variables now that they've taken their final values
+    final_path = joinpath(data_dir, filename * "_final.jld2")  # apply anonymous function define by below lines to jldopen(final_path, "w"), referred to as file
     jldopen(final_path, "w") do file
         file["x"] = collect(xnodes(cpu_grid, Center()))
         file["z"] = collect(znodes(cpu_grid, Center()))

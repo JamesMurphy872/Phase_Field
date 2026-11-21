@@ -359,8 +359,7 @@ function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, st
                          overwrite = parse(Bool, get(ENV, "OVERWRITE", "false")))
 
     runs = cross_runs(ε_values, δ₀, ε₀, δ_values)
-    heat_run = (maximum(first.(runs)), maximum(last.(runs)))
-    heat_run in runs || push!(runs, heat_run)
+    heat_run = (Float64(maximum(ε_values)), Float64(δ₀))
     dir = joinpath(data_dir, "converge")
     mkpath(dir)
     mkpath(plots_dir)
