@@ -173,11 +173,11 @@ function plot_leakage(res, ε₀, δ₀, path; title)
 end
 
 #####
-##### Comparison with reference data (placeholder until the data is fetched)
+##### Comparison with reference data
 #####
 
-# TODO(reference data): adapt load_reference once the reference data has been fetched.
-# Expected format of the reference .jld2 (nondimensional, same domain and coordinates as the sims):
+# For DD, the reference .jld2 is produced by DD_reference.jl (Hester's Dedalus sharp-interface run,
+# resampled). Cylinder has no reference. Format (nondimensional, same domain and coordinates as the sims):
 #   "t"                 :: Float64          time of the snapshot; must equal the sims' final time
 #   "x", "z"            :: Vector{Float64}  coordinates of the reference points (rectilinear, may be stretched)
 #   "T", "S", "u", "w"  :: Matrix{Float64}  fields at those points, size (length(x), length(z))

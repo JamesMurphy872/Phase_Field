@@ -9,7 +9,9 @@
 #SBATCH --output=slurm-%x-%j.out
 
 # Runs the DD (ε, δ) convergence sweep (DD_converge.jl) and plots salt leakage to
-# Plots/DD_leakage.png. Submit from the repository root.
+# Plots/DD_leakage.png, and L¹/L∞ errors against the reference to Plots/DD_errors.png.
+# Submit from the repository root. Build the reference first, once, on the login node (compute
+# nodes may have no internet; Data/ is gitignored):   julia --project=. DD_reference.jl
 #   GPU:              sbatch --partition=<gpu-partition> --gres=gpu:1 slurm/DD_converge.sh
 #   CPU (8 threads):  sbatch slurm/DD_converge.sh
 # Force a choice with  sbatch --export=ALL,ARCH=CPU ...  or  --export=ALL,ARCH=GPU ...

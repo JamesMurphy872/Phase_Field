@@ -5,8 +5,9 @@
 # leakage |∫(1 − φ)S dV(t_end) − ∫(1 − φ)S dV(0)| / ∫(1 − φ)S dV(0) against ε and δ on log axes,
 # with fitted orders. Heat leakage (the same measure for ∫(T − Lφ) dV) is computed only for the
 # run with the largest ε and δ, to check it is at round-off. L¹/L∞ errors of T, S, u, w and the
-# interface height h are computed once reference data exists (see load_reference in
-# converge_common.jl); until then that step is skipped with a warning.
+# interface height h at t = 10 are computed against Data/reference/DD_reference.jld2. Build that
+# file once with `julia --project=. DD_reference.jl` (it downloads Hester's Dedalus output, so on
+# the HPC run it on the login node); without it the error step is skipped with a warning.
 #
 # Finished runs are skipped, so resubmitting after a time-limit kill resumes the sweep.
 # Environment overrides: ARCH, STOP_TIME, DATA_DIR, PLOTS_DIR, REFERENCE, OVERWRITE=true (rerun all).
