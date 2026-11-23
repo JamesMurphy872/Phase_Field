@@ -260,6 +260,14 @@ function error_norms(err, weights, mask)
     return sum(a .* w) / sum(w), maximum(a)
 end
 
+"""Where errors are measured: the reference's "fluid" mask, else φ < 1/2, else everywhere (with a warning)."""
+function fluid_mask(ref)
+    haskey(ref, "fluid") && return BitMatrix(ref["fluid"])
+    haskey(ref, "φ") && return ref["φ"] .< 0.5
+    @warn "Reference has neither \"fluid\" nor \"φ\"; measuring errors over the whole domain"
+    return trues(length(ref["x"]), length(ref["z"]))
+end
+
 """
 L¹ and L∞ errors against `ref` of each field in `fields` (and of the interface height h if
 `interface`) along one leg of the cross: `which = :ε` (the ε sweep at δ₀) or `which = :δ`
@@ -270,15 +278,7 @@ function reference_errors(res, ref, which, ε₀, δ₀; fields = ("T", "S", "u"
     which in (:ε, :δ) || throw(ArgumentError("which must be :ε or :δ, got $which"))
     xr, zr = ref["x"], ref["z"]
     weights = cell_widths(xr) .* cell_widths(zr)'
-
-    if haskey(ref, "fluid")
-        fluid = BitMatrix(ref["fluid"])
-    elseif haskey(ref, "φ")
-        fluid = ref["φ"] .< 0.5
-    else
-        @warn "Reference has neither \"fluid\" nor \"φ\"; measuring errors over the whole domain"
-        fluid = trues(length(xr), length(zr))
-    end
+    fluid = fluid_mask(ref)
 
     names = interface ? (fields..., "h") : fields
     x = Float64[]
@@ -350,6 +350,56 @@ function plot_errors(errs, path; title, guides = true)
     return fig
 end
 
+"""
+Heatmaps of the spatial error (sim − reference) / (its L¹ error) for each field, at the largest
+and smallest ε of the ε sweep at δ₀, as in columns 1–2 of Hester et al. (2020a, fig. 6). Errors
+are shown only over the fluid mask; the colour range is ±`clim`, values beyond it saturate.
+The reference interface h(x) is drawn if the reference has one.
+"""
+function plot_spatial_errors(res, ref, δ₀, path; title, fields = ("T", "S", "u", "w"), clim = 3)
+    xr, zr = ref["x"], ref["z"]
+    weights = cell_widths(xr) .* cell_widths(zr)'
+    fluid = fluid_mask(ref)
+
+    # ε-sweep runs that end at the reference time, smoothest (largest ε) first
+    sel = findall(res.δ .== δ₀)
+    sel = filter(sel) do j
+        jldopen(file -> isapprox(file["t"], ref["t"]; rtol = 1e-6), res.paths[j])
+    end
+    if isempty(sel)
+        @warn "No ε-sweep run matched the reference time; no spatial error plot"
+        return nothing
+    end
+    js = unique([argmax(j -> res.ε[j], sel), argmin(j -> res.ε[j], sel)])
+
+    aspect = (xr[end] - xr[1]) / (zr[end] - zr[1])
+    fig = Figure(size = (450 * length(js) + 150, 220 * length(fields) + 120), fontsize = 16)
+    Label(fig[1, 1:length(js)], title; fontsize = 18, tellwidth = false)
+
+    hm = nothing
+    for (col, j) in enumerate(js)
+        snap = jldopen(file -> Dict{String, Any}(k => file[k] for k in keys(file)), res.paths[j])
+        for (row, n) in enumerate(fields)
+            err = interp2d(snap["x"], snap["z"], snap[n], xr, zr) .- ref[n]
+            l1, _ = error_norms(err, weights, fluid)
+            shown = ifelse.(fluid, err ./ l1, NaN)
+
+            ax = Axis(fig[row + 1, col]; aspect = AxisAspect(aspect),
+                      title = row == 1 ? @sprintf("ε = %.2e", res.ε[j]) : "",
+                      ylabel = col == 1 ? "$n\nz" : "", xlabel = row == length(fields) ? "x" : "")
+            hm = heatmap!(ax, xr, zr, shown; colormap = :balance, colorrange = (-clim, clim))
+            haskey(ref, "h") && lines!(ax, xr, ref["h"]; color = :black, linewidth = 1)
+            row < length(fields) && hidexdecorations!(ax; label = false)
+            col > 1 && hideydecorations!(ax; label = false)
+        end
+    end
+    Colorbar(fig[2:length(fields) + 1, length(js) + 1], hm; label = "error / L¹ error")
+
+    save(path, fig)
+    @info "Saved $path"
+    return fig
+end
+
 #####
 ##### Driver
 #####
@@ -362,7 +412,8 @@ Run the cross sweep (each ε at δ₀, each δ at ε₀) with `runfunc` (run_DD 
 `data_dir/converge/`. Heat is tracked only in the run with the largest ε and δ. Then print and
 save the salt leakage (and that single heat leakage) to `data_dir/prefix_converge_summary.jld2`,
 plot it to `plots_dir/prefix_leakage.png`, and, if `reference_path` exists, plot L¹/L∞ errors
-vs ε (at δ₀) to `plots_dir/prefix_errors_eps.png` and vs δ (at ε₀) to `plots_dir/prefix_errors_delta.png`.
+vs ε (at δ₀) to `plots_dir/prefix_errors_eps.png` and vs δ (at ε₀) to `plots_dir/prefix_errors_delta.png`,
+and normalised spatial error maps at the largest and smallest ε to `plots_dir/prefix_spatial_errors.png`.
 """
 function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, stop_time,
                          data_dir, plots_dir, reference_path, interface = false,
@@ -402,6 +453,8 @@ function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, st
                             guides = which == :ε)
             end
         end
+        plot_spatial_errors(res, ref, δ₀, joinpath(plots_dir, "$(prefix)_spatial_errors.png");
+                            title = @sprintf("%s: normalised spatial error at t = %g (δ = %.0e)", prefix, ref["t"], δ₀))
     end
 
     isempty(failed) || @warn "Failed runs (ε, δ): $failed"
