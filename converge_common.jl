@@ -313,8 +313,11 @@ function reference_errors(res, ref, which, ε₀, δ₀; fields = ("T", "S", "u"
     return (; which, x, L1, Linf, names)
 end
 
-"""L¹ and L∞ errors vs the swept parameter (ε or δ) on log axes, one line per field, with ∝x and ∝x² guides."""
-function plot_errors(errs, path; title)
+"""
+L¹ and L∞ errors vs the swept parameter (ε or δ) on log axes, one line per field, with ∝x and
+∝x² guides if `guides`.
+"""
+function plot_errors(errs, path; title, guides = true)
     p = string(errs.which)
     fig = Figure(size = (1300, 750), fontsize = 18)
     Label(fig[1, 1:2], title; fontsize = 20, tellwidth = false)
@@ -332,10 +335,12 @@ function plot_errors(errs, path; title)
             push!(anchors, y[keep][argmax(errs.x[keep])])
         end
         isempty(anchors) && continue
-        xs = [minimum(errs.x), maximum(errs.x)]
-        y_ref = maximum(anchors)
-        lines!(ax, xs, y_ref .* (xs ./ xs[end]);      color = :gray,  linestyle = :dash, label = "∝ $p")
-        lines!(ax, xs, y_ref .* (xs ./ xs[end]) .^ 2; color = :black, linestyle = :dash, label = "∝ $(p)²")
+        if guides
+            xs = [minimum(errs.x), maximum(errs.x)]
+            y_ref = maximum(anchors)
+            lines!(ax, xs, y_ref .* (xs ./ xs[end]);      color = :gray,  linestyle = :dash, label = "∝ $p")
+            lines!(ax, xs, y_ref .* (xs ./ xs[end]) .^ 2; color = :black, linestyle = :dash, label = "∝ $(p)²")
+        end
         # Below the axis, so it never hides data
         Legend(fig[3, col], ax; orientation = :horizontal, nbanks = 3, framevisible = false, tellwidth = false)
     end
@@ -391,8 +396,10 @@ function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, st
             if isempty(errs.x)
                 @warn "No $which-sweep run matched the reference time; no $which error plot"
             else
+                # δ errors are tiny, so the ∝δ, ∝δ² guides would swamp the data
                 plot_errors(errs, joinpath(plots_dir, "$(prefix)_errors_$(tag).png");
-                            title = @sprintf("%s: errors against reference at t = %g (%s)", prefix, ref["t"], fixed))
+                            title = @sprintf("%s: errors against reference at t = %g (%s)", prefix, ref["t"], fixed),
+                            guides = which == :ε)
             end
         end
     end
