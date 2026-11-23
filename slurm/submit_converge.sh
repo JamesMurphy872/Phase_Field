@@ -8,7 +8,7 @@ set -euo pipefail
 # ---- Settings ----
 prefix=DD          # DD or Cylinder: submits slurm/${prefix}_converge.sh
 array=1-5          # one task per (ε, δ) run; must cover every run in cross_runs
-sim_args=()        # sbatch args for the simulations only, e.g. (--partition=<gpu-partition> --gres=gpu:1)
+sim_args=(--partition=ampere --gres=gpu:1)        # sbatch args for the simulations only, e.g. (--partition=<gpu-partition> --gres=gpu:1)
 common_args=()     # sbatch args for both jobs, e.g. (--export=ALL,STOP_TIME=1)
                    # (the analysis job gets no GPU, so DD.jl/Cylinder.jl pick the CPU by themselves)
 # ------------------
