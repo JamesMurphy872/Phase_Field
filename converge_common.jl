@@ -262,9 +262,12 @@ end
 
 """
 L¹ and L∞ errors against `ref` of each field in `fields` (and of the interface height h if
-`interface`) for the ε sweep at δ₀. Sim fields are interpolated onto the reference points.
+`interface`) along one leg of the cross: `which = :ε` (the ε sweep at δ₀) or `which = :δ`
+(the δ sweep at ε₀). Sim fields are interpolated onto the reference points. Returns
+`(; which, x, L1, Linf, names)` with `x` the swept parameter, sorted ascending.
 """
-function reference_errors(res, ref, δ₀; fields = ("T", "S", "u", "w"), interface = false)
+function reference_errors(res, ref, which, ε₀, δ₀; fields = ("T", "S", "u", "w"), interface = false)
+    which in (:ε, :δ) || throw(ArgumentError("which must be :ε or :δ, got $which"))
     xr, zr = ref["x"], ref["z"]
     weights = cell_widths(xr) .* cell_widths(zr)'
 
@@ -278,21 +281,22 @@ function reference_errors(res, ref, δ₀; fields = ("T", "S", "u", "w"), interf
     end
 
     names = interface ? (fields..., "h") : fields
-    ε = Float64[]
+    x = Float64[]
     L1 = Dict(n => Float64[] for n in names)
     Linf = Dict(n => Float64[] for n in names)
 
-    sel = findall(res.δ .== δ₀)
-    for j in sel[sortperm(res.ε[sel])]
+    swept = which == :ε ? res.ε : res.δ
+    sel = findall(which == :ε ? res.δ .== δ₀ : res.ε .== ε₀)
+    for j in sel[sortperm(swept[sel])]
         snap = jldopen(res.paths[j]) do file
             Dict{String, Any}(k => file[k] for k in keys(file))
         end
         if !isapprox(snap["t"], ref["t"]; rtol = 1e-6)
-            @warn @sprintf("Run at ε = %.3e ends at t = %g but the reference is at t = %g; leaving it out",
-                           res.ε[j], snap["t"], ref["t"])
+            @warn @sprintf("Run at %s = %.3e ends at t = %g but the reference is at t = %g; leaving it out",
+                           which, swept[j], snap["t"], ref["t"])
             continue
         end
-        push!(ε, res.ε[j])
+        push!(x, swept[j])
         for n in fields
             f = interp2d(snap["x"], snap["z"], snap[n], xr, zr)
             l1, linf = error_norms(f .- ref[n], weights, fluid)
@@ -306,31 +310,32 @@ function reference_errors(res, ref, δ₀; fields = ("T", "S", "u", "w"), interf
             push!(Linf["h"], linf)
         end
     end
-    return (; ε, L1, Linf, names)
+    return (; which, x, L1, Linf, names)
 end
 
-"""L¹ and L∞ errors vs ε on log axes, one line per field, with ∝ε and ∝ε² guides."""
+"""L¹ and L∞ errors vs the swept parameter (ε or δ) on log axes, one line per field, with ∝x and ∝x² guides."""
 function plot_errors(errs, path; title)
+    p = string(errs.which)
     fig = Figure(size = (1300, 750), fontsize = 18)
     Label(fig[1, 1:2], title; fontsize = 20, tellwidth = false)
 
     for (col, (norm, data)) in enumerate((("L¹", errs.L1), ("L∞", errs.Linf)))
-        ax = Axis(fig[2, col]; xscale = log10, yscale = log10, xlabel = "ε", ylabel = "$norm error",
-                  title = "$norm error vs ε")
+        ax = Axis(fig[2, col]; xscale = log10, yscale = log10, xlabel = p, ylabel = "$norm error",
+                  title = "$norm error vs $p")
         anchors = Float64[]
         for n in errs.names
             y = data[n]
             keep = (y .> 0) .& isfinite.(y)
             any(keep) || continue
-            scatterlines!(ax, errs.ε[keep], y[keep];
-                          label = @sprintf("%s (fitted order %.2f)", n, fit_order(errs.ε[keep], y[keep])))
-            push!(anchors, y[keep][argmax(errs.ε[keep])])
+            scatterlines!(ax, errs.x[keep], y[keep];
+                          label = @sprintf("%s (fitted order %.2f)", n, fit_order(errs.x[keep], y[keep])))
+            push!(anchors, y[keep][argmax(errs.x[keep])])
         end
         isempty(anchors) && continue
-        xs = [minimum(errs.ε), maximum(errs.ε)]
+        xs = [minimum(errs.x), maximum(errs.x)]
         y_ref = maximum(anchors)
-        lines!(ax, xs, y_ref .* (xs ./ xs[end]);      color = :gray,  linestyle = :dash, label = "∝ ε")
-        lines!(ax, xs, y_ref .* (xs ./ xs[end]) .^ 2; color = :black, linestyle = :dash, label = "∝ ε²")
+        lines!(ax, xs, y_ref .* (xs ./ xs[end]);      color = :gray,  linestyle = :dash, label = "∝ $p")
+        lines!(ax, xs, y_ref .* (xs ./ xs[end]) .^ 2; color = :black, linestyle = :dash, label = "∝ $(p)²")
         # Below the axis, so it never hides data
         Legend(fig[3, col], ax; orientation = :horizontal, nbanks = 3, framevisible = false, tellwidth = false)
     end
@@ -352,7 +357,7 @@ Run the cross sweep (each ε at δ₀, each δ at ε₀) with `runfunc` (run_DD 
 `data_dir/converge/`. Heat is tracked only in the run with the largest ε and δ. Then print and
 save the salt leakage (and that single heat leakage) to `data_dir/prefix_converge_summary.jld2`,
 plot it to `plots_dir/prefix_leakage.png`, and, if `reference_path` exists, plot L¹/L∞ errors
-to `plots_dir/prefix_errors.png`.
+vs ε (at δ₀) to `plots_dir/prefix_errors_eps.png` and vs δ (at ε₀) to `plots_dir/prefix_errors_delta.png`.
 """
 function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, stop_time,
                          data_dir, plots_dir, reference_path, interface = false,
@@ -380,12 +385,15 @@ function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, st
 
     ref = load_reference(reference_path)
     if !isnothing(ref)
-        errs = reference_errors(res, ref, δ₀; interface)
-        if isempty(errs.ε)
-            @warn "No run matched the reference time; no error plot"
-        else
-            plot_errors(errs, joinpath(plots_dir, prefix * "_errors.png");
-                        title = @sprintf("%s: errors against reference at t = %g (δ = %.0e)", prefix, ref["t"], δ₀))
+        for (which, tag, fixed) in ((:ε, "eps",   @sprintf("δ = %.0e", δ₀)),
+                                    (:δ, "delta", @sprintf("ε = %.0e", ε₀)))
+            errs = reference_errors(res, ref, which, ε₀, δ₀; interface)
+            if isempty(errs.x)
+                @warn "No $which-sweep run matched the reference time; no $which error plot"
+            else
+                plot_errors(errs, joinpath(plots_dir, "$(prefix)_errors_$(tag).png");
+                            title = @sprintf("%s: errors against reference at t = %g (%s)", prefix, ref["t"], fixed))
+            end
         end
     end
 
