@@ -1,7 +1,7 @@
 # Shared machinery for DD_converge.jl and Cylinder_converge.jl: run a cross sweep of (ε, δ),
 # measure salt leakage, estimate convergence orders, plot, and (once reference data exists)
 # compute L¹/L∞ errors. The including script first includes DD.jl or Cylinder.jl to define the
-# simulation function, which must accept the keywords passed in run_sweep and write
+# simulation function, which must accept the keywords passed in run_one and write
 # `data_dir/filename * "_final.jld2"`; results are read back from that file.
 
 using JLD2, Printf, CairoMakie
@@ -34,36 +34,44 @@ function is_complete(path, stop_time)
 end
 
 """
-Run `runfunc` for each (ε, δ) in `runs`, writing to `dir`. Runs that already finished with the
-same `stop_time` are skipped unless `overwrite`. Heat is tracked only for `heat_run`. A failing
-run (e.g. the NaN checker) is logged and the sweep carries on; returns the failed (ε, δ).
+Run `runs[n]` with `runfunc`, writing to `dir`, unless it already finished with the same
+`stop_time` (and not `overwrite`). Heat is tracked only for `heat_run`. Errors propagate.
 """
-function run_sweep(runfunc, prefix, runs; stop_time, dir, heat_run, overwrite = false)
-    failed = Tuple{Float64, Float64}[]
-    for (n, (ε, δ)) in enumerate(runs)
-        path = final_path(dir, prefix, ε, δ)
-        tag = @sprintf("[%d/%d] ε = %.3e, δ = %.1e", n, length(runs), ε, δ)
-        if !overwrite && is_complete(path, stop_time)
-            @info "$tag: already complete, skipping ($path)"
-            continue
-        end
-        @info "$tag: starting"
-        try
-            elapsed = @elapsed runfunc(; ε, δ, stop_time,
-                                         filename = run_name(prefix, ε, δ),
-                                         data_dir = dir,
-                                         field_interval = nothing,
-                                         integrals_interval = nothing,
-                                         track_heat = (ε, δ) == heat_run)
-            @info @sprintf("%s: finished in %.1f s", tag, elapsed)
-        catch err
-            err isa InterruptException && rethrow()
-            @error "$tag: failed" exception = (err, catch_backtrace())
-            push!(failed, (ε, δ))
-        end
-        GC.gc()
+function run_one(runfunc, prefix, runs, n; stop_time, dir, heat_run, overwrite = false)
+    ε, δ = runs[n]
+    path = final_path(dir, prefix, ε, δ)
+    tag = @sprintf("[%d/%d] ε = %.3e, δ = %.1e", n, length(runs), ε, δ)
+    if !overwrite && is_complete(path, stop_time)
+        @info "$tag: already complete, skipping ($path)"
+        return nothing
     end
-    return failed
+    @info "$tag: starting"
+    elapsed = @elapsed runfunc(; ε, δ, stop_time,
+                                 filename = run_name(prefix, ε, δ),
+                                 data_dir = dir,
+                                 field_interval = nothing,
+                                 integrals_interval = nothing,
+                                 track_heat = (ε, δ) == heat_run)
+    @info @sprintf("%s: finished in %.1f s", tag, elapsed)
+    return nothing
+end
+
+"""
+Slurm array task: run only `runs[task]` (1-based `SLURM_ARRAY_TASK_ID`). Errors are not caught,
+so a failed run marks its array element FAILED. Spare tasks (task > length(runs)) do nothing;
+an array too small to cover every run (`task_max < length(runs)`) is an error.
+"""
+function run_task(runfunc, prefix, runs, task, task_max; kwargs...)
+    if task_max < length(runs)
+        error("The Slurm array ends at task $task_max but there are $(length(runs)) runs; " *
+              "submit with --array=1-$(length(runs))")
+    end
+    if !(1 ≤ task ≤ length(runs))
+        @info "Array task $task: no run with this index (there are $(length(runs))); nothing to do"
+        return nothing
+    end
+    @info "Array task $task of $(length(runs)): ε = $(runs[task][1]), δ = $(runs[task][2])"
+    return run_one(runfunc, prefix, runs, task; kwargs...)
 end
 
 """Salt leakage of every completed run, and heat leakage of `heat_run`."""
@@ -408,12 +416,10 @@ end
     run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, stop_time, data_dir, plots_dir,
                     reference_path, interface = false, overwrite = false)
 
-Run the cross sweep (each ε at δ₀, each δ at ε₀) with `runfunc` (run_DD or run_Cylinder) into
-`data_dir/converge/`. Heat is tracked only in the run with the largest ε and δ. Then print and
-save the salt leakage (and that single heat leakage) to `data_dir/prefix_converge_summary.jld2`,
-plot it to `plots_dir/prefix_leakage.png`, and, if `reference_path` exists, plot L¹/L∞ errors
-vs ε (at δ₀) to `plots_dir/prefix_errors_eps.png` and vs δ (at ε₀) to `plots_dir/prefix_errors_delta.png`,
-and normalised spatial error maps at the largest and smallest ε to `plots_dir/prefix_spatial_errors.png`.
+Cross sweep (each ε at δ₀, each δ at ε₀) with `runfunc` (run_DD or run_Cylinder) into
+`data_dir/converge/`. Heat is tracked only in the run with the largest ε and δ.
+  - `SLURM_ARRAY_TASK_ID` set: run only that one (1-based) simulation, then stop (see `run_task`).
+  - otherwise: run no simulations; analyse whichever runs have finished (`analyse_convergence`).
 """
 function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, stop_time,
                          data_dir, plots_dir, reference_path, interface = false,
@@ -423,11 +429,28 @@ function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, st
     heat_run = (Float64(maximum(ε_values)), Float64(δ₀))
     dir = joinpath(data_dir, "converge")
     mkpath(dir)
+
+    if haskey(ENV, "SLURM_ARRAY_TASK_ID")
+        task = parse(Int, ENV["SLURM_ARRAY_TASK_ID"])
+        task_max = parse(Int, get(ENV, "SLURM_ARRAY_TASK_MAX", string(task)))
+        return run_task(runfunc, prefix, runs, task, task_max; stop_time, dir, heat_run, overwrite)
+    end
+
+    @info "$prefix convergence: no SLURM_ARRAY_TASK_ID, so analysing the finished runs only"
+    return analyse_convergence(prefix, runs; ε₀, δ₀, stop_time, dir, heat_run,
+                               data_dir, plots_dir, reference_path, interface)
+end
+
+"""
+Load every finished run, print and save the salt leakage (and the single heat leakage) to
+`data_dir/prefix_converge_summary.jld2`, plot it to `plots_dir/prefix_leakage.png`, and, if
+`reference_path` exists, plot L¹/L∞ errors vs ε (at δ₀) to `plots_dir/prefix_errors_eps.png`
+and vs δ (at ε₀) to `plots_dir/prefix_errors_delta.png`, and normalised spatial error maps at
+the largest and smallest ε to `plots_dir/prefix_spatial_errors.png`.
+"""
+function analyse_convergence(prefix, runs; ε₀, δ₀, stop_time, dir, heat_run,
+                             data_dir, plots_dir, reference_path, interface = false)
     mkpath(plots_dir)
-
-    @info "$prefix convergence: $(length(runs)) runs to t = $stop_time; heat tracked at (ε, δ) = $heat_run"
-    failed = run_sweep(runfunc, prefix, runs; stop_time, dir, heat_run, overwrite)
-
     res = load_results(prefix, runs; stop_time, dir, heat_run)
     print_summary(res, ε₀, δ₀)
 
@@ -456,7 +479,5 @@ function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, st
         plot_spatial_errors(res, ref, δ₀, joinpath(plots_dir, "$(prefix)_spatial_errors.png");
                             title = @sprintf("%s: normalised spatial error at t = %g (δ = %.0e)", prefix, ref["t"], δ₀))
     end
-
-    isempty(failed) || @warn "Failed runs (ε, δ): $failed"
     return res
 end

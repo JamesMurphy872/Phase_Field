@@ -35,7 +35,7 @@ const β = 1.51044385  # 4/δ, where δ is optimal zero shift scaling for tanh m
 const Lx = 4
 const Lz = 2
 const Δmax           = 0.015  # bulk spacing
-const band_halfwidth = 0.15   # half-width of the fine band around z = 1
+const band_halfwidth = 0.3   # half-width of the fine band around z = 1
 const band_blend     = 0.05   # blend width; must be ≪ band_halfwidth or the band never reaches Δmin
 
 # March upward from z = 0, then rescale so the top face is exactly Lz
@@ -50,7 +50,7 @@ end
 # Target spacing: Δmin = ε/4 inside [1 - band_halfwidth, 1 + band_halfwidth], Δmax outside,
 # tanh blend of width band_blend in between
 function DD_z_faces(ε)
-    Δmin = ε / 4
+    Δmin = ε / 8
     Δ(z) = Δmax - (Δmax - Δmin) * 0.5 * (tanh((z - 1 + band_halfwidth) / band_blend) -
                                          tanh((z - 1 - band_halfwidth) / band_blend))
     return make_faces(Δ, Lz)

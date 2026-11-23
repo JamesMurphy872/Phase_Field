@@ -1,0 +1,24 @@
+#!/bin/bash
+# Submits a convergence sweep: a job array running every simulation at once, then an analysis
+# job that starts once every array task has ended (afterany, so it still plots if some failed).
+# Edit the settings below, then from the repository root on the login node:
+#   bash slurm/submit_converge.sh
+set -euo pipefail
+
+# ---- Settings ----
+prefix=DD          # DD or Cylinder: submits slurm/${prefix}_converge.sh
+array=1-5          # one task per (ε, δ) run; must cover every run in cross_runs
+sim_args=()        # sbatch args for the simulations only, e.g. (--partition=<gpu-partition> --gres=gpu:1)
+common_args=()     # sbatch args for both jobs, e.g. (--export=ALL,STOP_TIME=1)
+                   # (the analysis job gets no GPU, so DD.jl/Cylinder.jl pick the CPU by themselves)
+# ------------------
+
+script="slurm/${prefix}_converge.sh"
+
+array_id=$(sbatch --parsable --array="$array" \
+           ${sim_args[@]+"${sim_args[@]}"} ${common_args[@]+"${common_args[@]}"} "$script")
+echo "Submitted simulations: array job $array_id ($script, tasks $array)"
+
+analysis_id=$(sbatch --parsable --dependency="afterany:${array_id}" --time=01:00:00 \
+              ${common_args[@]+"${common_args[@]}"} "$script")
+echo "Submitted analysis: job $analysis_id, starts after $array_id ends"

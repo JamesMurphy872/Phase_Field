@@ -9,7 +9,10 @@
 # file once with `julia --project=. DD_reference.jl` (it downloads Hester's Dedalus output, so on
 # the HPC run it on the login node); without it the error step is skipped with a warning.
 #
-# Finished runs are skipped, so resubmitting after a time-limit kill resumes the sweep.
+# With SLURM_ARRAY_TASK_ID = i set (a Slurm array job) it runs only the i-th (ε, δ) simulation.
+# Otherwise it runs no simulations and analyses/plots whichever runs have finished. On the HPC
+# submit both with slurm/submit_converge.sh. Locally, run one simulation with e.g.
+#   SLURM_ARRAY_TASK_ID=5 SLURM_ARRAY_TASK_MAX=9 julia --project=. DD_converge.jl
 # Environment overrides: ARCH, STOP_TIME, DATA_DIR, PLOTS_DIR, REFERENCE, OVERWRITE=true (rerun all).
 
 const AS_LIBRARY = true   # include DD.jl for run_DD without running its default simulation
@@ -18,7 +21,7 @@ include("converge_common.jl")
 
 # ε from Hester et al. 2020b (Proc. R. Soc. A 476: 20200508), Table 1; δ₀ = 1e-4 as used there
 ε_values  = [sqrt(5) * 1e-3, 10^-2.5, sqrt(2) * 10^-2.5, sqrt(5) * 10^-2.5, 1e-2]
-δ_values  = [1e-2, 1e-3, 1e-4, 1e-5, 1e-6]
+δ_values  = [1e-4]
 ε₀        = 1e-2   # ε of the δ sweep
 δ₀        = 1e-4   # δ of the ε sweep
 stop_time = parse(Float64, get(ENV, "STOP_TIME", "10"))   # the paper compares with its reference at t = 10

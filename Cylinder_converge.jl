@@ -9,7 +9,10 @@
 # once reference data exists (see load_reference in converge_common.jl); until then that step is
 # skipped with a warning.
 #
-# Finished runs are skipped, so resubmitting after a time-limit kill resumes the sweep.
+# With SLURM_ARRAY_TASK_ID = i set (a Slurm array job) it runs only the i-th (ε, δ) simulation.
+# Otherwise it runs no simulations and analyses/plots whichever runs have finished. On the HPC
+# submit both with slurm/submit_converge.sh. Locally, run one simulation with e.g.
+#   SLURM_ARRAY_TASK_ID=5 SLURM_ARRAY_TASK_MAX=9 julia --project=. Cylinder_converge.jl
 # Environment overrides: ARCH, STOP_TIME, DATA_DIR, PLOTS_DIR, REFERENCE, OVERWRITE=true (rerun all).
 
 const AS_LIBRARY = true   # include Cylinder.jl for run_Cylinder without running its default simulation

@@ -5,18 +5,20 @@
 #SBATCH --cpus-per-task=8
 # Host memory; also covers Julia/CUDA compilation on GPU runs
 #SBATCH --time=12:00:00
-# %x = job name, %j = job ID; matches slurm-*.out in .gitignore
-#SBATCH --output=slurm-%x-%j.out
+# %x = job name, %A = array job ID, %a = task index; matches slurm-*.out in .gitignore
+#SBATCH --output=slurm-%x-%A_%a.out
 
-# Runs the cylinder (ε, δ) convergence sweep (Cylinder_converge.jl) and plots salt leakage to
-# Plots/Cylinder_leakage.png. The grid scales with ε (Δx ≈ ε/3, up to 2700² at the smallest ε),
-# so use a GPU. Submit from the repository root.
-#   GPU:              sbatch --partition=<gpu-partition> --gres=gpu:1 slurm/Cylinder_converge.sh
-#   CPU (8 threads):  sbatch slurm/Cylinder_converge.sh
-# Force a choice with  sbatch --export=ALL,ARCH=CPU ...  or  --export=ALL,ARCH=GPU ...
-# Shorter runs:        sbatch --export=ALL,STOP_TIME=1 ...
-# Finished runs (Data/converge/*_final.jld2 with the same stop time) are skipped, so if the job
-# hits the time limit just resubmit it. Rerun everything with --export=ALL,OVERWRITE=true.
+# Cylinder (ε, δ) convergence sweep (Cylinder_converge.jl). The grid scales with ε (Δx ≈ ε/3, up
+# to 2700² at the smallest ε), so use GPUs. Submit from the repository root, normally via
+# slurm/submit_converge.sh, which submits both of these:
+#   With --array: task i runs only the i-th simulation of cross_runs in converge_common.jl, all at
+#   once; the array must cover every run (the Julia side errors if it is too small).
+#   Without --array: runs no simulations; analyses and plots whichever runs have finished.
+# Finished simulations are skipped; rerun one with  sbatch --array=4 ... slurm/Cylinder_converge.sh,
+# everything with --export=ALL,OVERWRITE=true.
+# Force CPU/GPU with --export=ALL,ARCH=CPU (or GPU); shorter runs with --export=ALL,STOP_TIME=1.
+# After a package update, precompile once on the login node first so the tasks don't all race to:
+#   julia --project=. -e 'using Pkg; Pkg.precompile()'
 set -euo pipefail
 
 # Julia installed with Juliaup on /cephfs/store (visible on every node)
@@ -28,7 +30,7 @@ export PATH="$JULIAUP_DEPOT_PATH/bin:$PATH"
 export SRUN_CPUS_PER_TASK="$SLURM_CPUS_PER_TASK"
 
 cd "$SLURM_SUBMIT_DIR"              # the scripts read and write Data/ and Plots/ relative to this folder
-echo "Job $SLURM_JOB_ID ($SLURM_JOB_NAME) on $(hostname), started $(date)"
+echo "Job $SLURM_ARRAY_JOB_ID task $SLURM_ARRAY_TASK_ID ($SLURM_JOB_NAME) on $(hostname), started $(date)"
 julia --version
 nvidia-smi -L 2>/dev/null || echo "No GPU visible"
 
