@@ -1,0 +1,9 @@
+# Ensures that the correct version of CUDA is enforced even i the packages are precompiled on a non-GPU node
+
+[CUDA_Compiler_jll]
+__clear__ = ["local"]
+version = "13.0"
+
+[CUDA_Runtime_jll]
+__clear__ = ["local"]
+version = "13.0"
