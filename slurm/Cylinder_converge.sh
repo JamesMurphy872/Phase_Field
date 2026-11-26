@@ -30,7 +30,7 @@ export PATH="$JULIAUP_DEPOT_PATH/bin:$PATH"
 export SRUN_CPUS_PER_TASK="$SLURM_CPUS_PER_TASK"
 
 cd "$SLURM_SUBMIT_DIR"              # the scripts read and write Data/ and Plots/ relative to this folder
-echo "Job $SLURM_ARRAY_JOB_ID task $SLURM_ARRAY_TASK_ID ($SLURM_JOB_NAME) on $(hostname), started $(date)"
+echo "Job ${SLURM_ARRAY_JOB_ID:-$SLURM_JOB_ID} task ${SLURM_ARRAY_TASK_ID:-none (analysis)} ($SLURM_JOB_NAME) on $(hostname), started $(date)"
 julia --version
 nvidia-smi -L 2>/dev/null || echo "No GPU visible"
 
