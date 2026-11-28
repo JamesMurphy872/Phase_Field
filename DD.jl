@@ -34,9 +34,6 @@ const β = 1.51044385  # 4/δ, where δ is optimal zero shift scaling for tanh m
 # Note initial conditions are hardcoded, change that in the unlikely event of reuse
 const Lx = 4
 const Lz = 2
-const Δmax           = 0.015  # bulk spacing
-const band_halfwidth = 0.3   # half-width of the fine band around z = 1
-const band_blend     = 0.05   # blend width; must be ≪ band_halfwidth or the band never reaches Δmin
 
 # March upward from z = 0, then rescale so the top face is exactly Lz
 function make_faces(Δ, Lz)
@@ -47,12 +44,12 @@ function make_faces(Δ, Lz)
     return f .* (Lz / f[end])
 end
 
-# Target spacing: Δmin = ε/4 inside [1 - band_halfwidth, 1 + band_halfwidth], Δmax outside,
-# tanh blend of width band_blend in between
 function DD_z_faces(ε)
-    Δmin = ε / 8
-    Δ(z) = Δmax - (Δmax - Δmin) * 0.5 * (tanh((z - 1 + band_halfwidth) / band_blend) -
-                                         tanh((z - 1 - band_halfwidth) / band_blend))
+    # Trying to mimic N Chebshev modes over length L with Δ = L/N
+    Δmax = (1 - 20*ε)/32
+    Δmin = (5/16) * ε
+    Δ(z) = Δmax - (Δmax - Δmin) * 0.5 * (tanh((z - 1 + 10*ε) / (3*ε)) -
+                                         tanh((z - 1.2172 - 10*ε) / (3*ε))) # 1.2172 obtained using DD_plot.jl
     return make_faces(Δ, Lz)
 end
 
@@ -81,24 +78,8 @@ end
     return (S*∂ₜφ(i, j, k, grid, clock, mf, p) - p.μ * ∇φ∇S)/(1-φ+p.δ)
 end
 
-"""
-    run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15, kwargs...)
-
-Run the double-diffusive melting simulation with interface width `ε` and salt-equation
-regularisation `δ` until `stop_time` (all nondimensional). Keyword arguments:
-
-- `Nx = 512`: horizontal grid points. The vertical grid is built from `ε` (spacing ε/4 near z = 1).
-- `filename = "DD"`, `data_dir`: output goes to `data_dir/filename*.jld2`.
-- `field_interval = 0.02`: snapshot interval of u, w, T, S, φ for DD_plot.jl (`nothing` = off).
-- `integrals_interval = 0.01`: interval of the heat/salt time series for DD_plot.jl (`nothing` = off).
-- `track_heat = true`: compute ∫(T − Lφ) dV at start and end, and log its drift during the run.
-
-Always writes `filename * "_final.jld2"` with the final fields at cell centres (u and w
-interpolated), the grid nodes, and ∫(1 − φ)S dV at the start (`salt0`) and end (`salt1`);
-plus `heat0`, `heat1` when `track_heat`. Returns the path of that file.
-"""
 function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
-                  Nx = 512,
+                  Nx = 128, # Nyquist limit of 64 Fourier modes
                   filename = "DD",
                   data_dir = get(ENV, "DATA_DIR", "Data"),
                   field_interval = 0.02,
@@ -160,7 +141,7 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
     Δt₀ = min(τ/4, 0.2*min(Δx, Δz)^2/max(ν, κ, μ, κφ))
     simulation = Simulation(model, Δt = Δt₀, stop_time = stop_time)
     conjure_time_step_wizard!(simulation, IterationInterval(10);
-                              cfl = 0.5, diffusive_cfl = 0.2, max_Δt = τ / 4)
+                              cfl = 0.5, diffusive_cfl = 0.25, max_Δt = τ / 4)
 
     u, v, w = model.velocities
     T, S, φ = model.tracers

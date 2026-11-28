@@ -45,19 +45,13 @@ lines!(ax_heat, t_int, (heat .- heat[1]) ./ abs(heat[1]))
 lines!(ax_salt, t_int, (salt .- salt[1]) ./ abs(salt[1]))
 save(joinpath(plots_dir, filename * "_budgets.png"), budget_fig)
 
-#####
-##### Peak velocity
-#####
-
+# Peak velocity
 # u = 0 at t = 0, which a log axis can't show, so start from the second snapshot
 upeak = [maximum(abs, interior(u_timeseries[n])) for n in eachindex(times)]
 ufig = lines(times[2:end], upeak[2:end]; axis = (yscale = log10, xlabel = "t", ylabel = "max |u|"))
 save(joinpath(plots_dir, filename * "_u_peak.png"), ufig)
 
-#####
-##### Animation
-#####
-
+# Animation
 fig = Figure(size = (1500, 1100))
 
 axis_kwargs = (xlabel = "x",
@@ -71,7 +65,7 @@ ax_S = Axis(fig[3, 2]; title = "Bulk salinity (1 − φ)S", axis_kwargs...)
 
 n = Observable(1)
 
-grid = S_timeseries.grid
+grid = φ_timeseries.grid
 xc = xnodes(grid, Center())
 zc = znodes(grid, Center())
 
@@ -101,3 +95,31 @@ frames = 1:length(times)
 record(fig, joinpath(plots_dir, filename * ".mp4"), frames, framerate=50) do i
     n[] = i
 end
+
+i_10 = argmin(abs.(times .- 10))
+φ_10 = φ_timeseries[i_10]
+h = 0
+for i in axes(φ_10, 1)
+    for j in 1:length(zc)-1
+        a, b = φ_10[i, 1, j] - 0.5, φ_10[i, 1, j+1] - 0.5
+        if a * b ≤ 0 && h ≤ zc[j]
+            h = zc[j]
+            break
+        end
+    end
+end
+println("max z of {φ = 1/2} at t=10: ", h)
+
+# # Final height
+# φ_final = φ_timeseries[end]
+# h = 0
+# for i in axes(φ_final, 1)
+#     for j in 1:length(zc)-1
+#         a, b = φ_final[i, 1, j] - 0.5, φ_final[i, 1, j+1] - 0.5
+#         if a * b ≤ 0 && h ≤ zc[j]
+#             h = zc[j]
+#             break
+#         end
+#     end
+# end
+# println("max z of {φ = 1/2}: ", h)

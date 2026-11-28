@@ -14,8 +14,7 @@
 #   once; the array must cover every run (the Julia side errors if it is too small).
 #   Without --array: runs no simulations; analyses and plots whichever runs have finished.
 # Finished simulations are skipped; rerun one with  sbatch --array=4 ... slurm/DD_converge.sh,
-# everything with --export=ALL,OVERWRITE=true. Build the reference first, once, on the login node (compute nodes
-# may have no internet; Data/ is gitignored):   julia --project=. DD_reference.jl
+# everything with --export=ALL,OVERWRITE=true.
 # Force CPU/GPU with --export=ALL,ARCH=CPU (or GPU); shorter runs with --export=ALL,STOP_TIME=1.
 # After a package update, precompile once on the login node first so the tasks don't all race to:
 #   julia --project=. -e 'using Pkg; Pkg.precompile()'
