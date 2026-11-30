@@ -6,17 +6,7 @@
 
 using JLD2, Printf, CairoMakie
 
-#####
-##### Running the sweep
-#####
-
-"""Relative change |x₁ − x₀| / |x₀|."""
 relative_leakage(x0, x1) = abs(x1 - x0) / abs(x0)
-
-"""(ε, δ) pairs of a cross sweep: every ε at δ₀, plus every δ at ε₀."""
-cross_runs(ε_values, δ₀, ε₀, δ_values) =
-    unique(vcat([(Float64(ε), Float64(δ₀)) for ε in ε_values],
-                [(Float64(ε₀), Float64(δ)) for δ in δ_values]))
 
 run_name(prefix, ε, δ) = @sprintf("%s_eps=%.3e_delta=%.1e", prefix, ε, δ)
 final_path(dir, prefix, ε, δ) = joinpath(dir, run_name(prefix, ε, δ) * "_final.jld2")
@@ -425,7 +415,7 @@ function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, st
                          data_dir, plots_dir, reference_path, interface = false,
                          overwrite = parse(Bool, get(ENV, "OVERWRITE", "false")))
 
-    runs = cross_runs(ε_values, δ₀, ε₀, δ_values)
+    runs = unique(vcat([(Float64(ε), Float64(δ₀)) for ε in ε_values], [(Float64(ε₀), Float64(δ)) for δ in δ_values]))
     heat_run = (Float64(maximum(ε_values)), Float64(δ₀))
     dir = joinpath(data_dir, "converge")
     mkpath(dir)
@@ -464,8 +454,7 @@ function analyse_convergence(prefix, runs; ε₀, δ₀, stop_time, dir, heat_ru
 
     ref = load_reference(reference_path)
     if !isnothing(ref)
-        for (which, tag, fixed) in ((:ε, "eps",   @sprintf("δ = %.0e", δ₀)),
-                                    (:δ, "delta", @sprintf("ε = %.0e", ε₀)))
+        for (which, tag, fixed) in ((:ε, "eps",   @sprintf("δ = %.0e", δ₀)))
             errs = reference_errors(res, ref, which, ε₀, δ₀; interface)
             if isempty(errs.x)
                 @warn "No $which-sweep run matched the reference time; no $which error plot"
