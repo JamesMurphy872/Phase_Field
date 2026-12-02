@@ -31,27 +31,6 @@ const N = 0
 const B = 1
 const β = 1.51044385  # 4/δ, where δ is optimal zero shift scaling for tanh mask
 
-# Note initial conditions are hardcoded, change that in the unlikely event of reuse
-const Lx = 4
-const Lz = 2
-
-# March upward from z = 0, then rescale so the top face is exactly Lz
-function make_faces(Δ, Lz)
-    f = [0.0]
-    while f[end] < Lz
-        push!(f, f[end] + Δ(f[end]))
-    end
-    return f .* (Lz / f[end])
-end
-
-function DD_z_faces(ε)
-    # Trying to mimic N Chebshev modes over length L with Δ = L/N
-    Δmax = (1 - 20*ε)/32
-    Δmin = (5/16) * ε
-    Δ(z) = Δmax - (Δmax - Δmin) * 0.5 * (tanh((z - 1 + 10*ε) / (3*ε)) -
-                                         tanh((z - 1.2172 - 10*ε) / (3*ε))) # 1.2172 obtained using DD_plot.jl
-    return make_faces(Δ, Lz)
-end
 
 @inline u_forcing_func(x, z, t, u, φ, p) = -p.ν*φ*u/(p.β*p.ε)^2
 @inline v_forcing_func(x, z, t, v, φ, p) = -p.ν*φ*v/(p.β*p.ε)^2
@@ -79,19 +58,21 @@ end
 end
 
 function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
-                  Nx = 128, # Nyquist limit of 64 Fourier modes
                   filename = "DD",
                   data_dir = get(ENV, "DATA_DIR", "Data"),
                   field_interval = 0.02,
                   integrals_interval = 0.01,
                   track_heat = true)
 
-    z_faces = DD_z_faces(ε)
-    Nz = length(z_faces) - 1
+    Lx = 4
+    Nx = 128
+    Lz = 2
+    Δz = (5/16)*ε
+    Nz = round(Int, Lz/Δz)
 
-    grid = RectilinearGrid(arch; size = (Nx, Nz),
+    grid = RectilinearGrid(arch; size = (Nx, Nz), #Nyquist limit
                            x = (0, Lx),
-                           z = z_faces,
+                           z = (0, Lz),
                            topology = (Periodic, Flat, Bounded))
 
     @info @sprintf("DD run: ε = %.3e, δ = %.1e, stop_time = %g, grid %d × %d", ε, δ, stop_time, Nx, Nz)
