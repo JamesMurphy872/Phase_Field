@@ -122,7 +122,8 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
     Δt₀ = min(τ/4, 0.2*min(Δx, Δz)^2/max(ν, κ, μ, κφ))
     simulation = Simulation(model, Δt = Δt₀, stop_time = stop_time)
     conjure_time_step_wizard!(simulation, IterationInterval(10);
-                              cfl = 0.5, diffusive_cfl = 0.25, max_Δt = τ / 4)
+                              cfl = 0.5, diffusive_cfl = 0.25, max_Δt = min(0.5 * min(Δx, Δz) * ε / μ), τ/4)
+                                                               # synthetic advective CFL and smooth relaxation
 
     u, v, w = model.velocities
     T, S, φ = model.tracers

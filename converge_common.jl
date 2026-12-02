@@ -454,7 +454,7 @@ function analyse_convergence(prefix, runs; ε₀, δ₀, stop_time, dir, heat_ru
 
     ref = load_reference(reference_path)
     if !isnothing(ref)
-        for (which, tag, fixed) in ((:ε, "eps",   @sprintf("δ = %.0e", δ₀)))
+        for (which, tag, fixed) in ((:ε, "eps",   @sprintf("δ = %.0e", δ₀)),)
             errs = reference_errors(res, ref, which, ε₀, δ₀; interface)
             if isempty(errs.x)
                 @warn "No $which-sweep run matched the reference time; no $which error plot"

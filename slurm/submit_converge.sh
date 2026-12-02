@@ -19,6 +19,6 @@ array_id=$(sbatch --parsable --array="$array" \
            ${sim_args[@]+"${sim_args[@]}"} ${common_args[@]+"${common_args[@]}"} "$script")
 echo "Submitted simulations: array job $array_id ($script, tasks $array)"
 
-analysis_id=$(sbatch --parsable --dependency="afterany:${array_id}" --time=01:00:00 \
+analysis_id=$(sbatch --parsable --dependency="afterany:${array_id}" --time=00:30:00 \
               ${common_args[@]+"${common_args[@]}"} "$script")
 echo "Submitted analysis: job $analysis_id, starts after $array_id ends"
