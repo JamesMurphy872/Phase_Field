@@ -29,7 +29,7 @@ Run `runs[n]` with `runfunc`, writing to `dir`, unless it already finished with 
 """
 function run_one(runfunc, prefix, runs, n; stop_time, data_dir, heat_run, overwrite = false)
     ε, δ = runs[n]
-    path = final_path(dir, prefix, ε, δ)
+    path = final_path(data_dir, prefix, ε, δ)
     tag = @sprintf("[%d/%d] ε = %.3e, δ = %.1e", n, length(runs), ε, δ)
     if !overwrite && is_complete(path, stop_time)
         @info "$tag: already complete, skipping ($path)"
