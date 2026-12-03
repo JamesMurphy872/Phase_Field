@@ -7,18 +7,21 @@ set -euo pipefail
 
 # ---- Settings ----
 prefix=DD          # DD or Cylinder: submits slurm/${prefix}_converge.sh
+sweep_name="hom_256" # name of Data, Plots, and Logs subdirectories
 array=1-5          # one task per (ε, δ) run; must cover every run in cross_runs
-sim_args=(--partition=ampere --gres=gpu:1)        # sbatch args for the simulations only, e.g. (--partition=<gpu-partition> --gres=gpu:1)
+sim_args=(--partition=blackwell --gres=gpu:1)        # sbatch args for the simulations only, e.g. (--partition=<gpu-partition> --gres=gpu:1)
 common_args=()     # sbatch args for both jobs, e.g. (--export=ALL,STOP_TIME=1)
                    # (the analysis job gets no GPU, so DD.jl/Cylinder.jl pick the CPU by themselves)
 # ------------------
 
+LOGS_DIR="${LOGS_DIR:-Logs}"
+mkdir -p "$LOGS_DIR" 
 script="slurm/${prefix}_converge.sh"
 
 array_id=$(sbatch --parsable --array="$array" \
-           ${sim_args[@]+"${sim_args[@]}"} ${common_args[@]+"${common_args[@]}"} "$script")
+           ${sim_args[@]+"${sim_args[@]}"} ${common_args[@]+"${common_args[@]}"} "$script" "$sweep_name")
 echo "Submitted simulations: array job $array_id ($script, tasks $array)"
 
 analysis_id=$(sbatch --parsable --dependency="afterany:${array_id}" --time=00:30:00 \
-              ${common_args[@]+"${common_args[@]}"} "$script")
+              ${common_args[@]+"${common_args[@]}"} "$script" "$sweep_name")
 echo "Submitted analysis: job $analysis_id, starts after $array_id ends"

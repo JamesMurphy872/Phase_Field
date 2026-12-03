@@ -6,7 +6,7 @@
 # Host memory; also covers Julia/CUDA compilation on GPU runs
 #SBATCH --time=12:00:00
 # %x = job name, %A = array job ID, %a = task index; matches slurm-*.out in .gitignore
-#SBATCH --output=slurm-%x-%A_%a.out
+#SBATCH --output=Logs/slurm-%x-%A_%a.out
 
 # DD (ε, δ) convergence sweep (DD_converge.jl). Submit from the repository root, normally via
 # slurm/submit_converge.sh, which submits both of these:
@@ -33,6 +33,6 @@ echo "Job ${SLURM_ARRAY_JOB_ID:-$SLURM_JOB_ID} task ${SLURM_ARRAY_TASK_ID:-none 
 julia --version
 nvidia-smi -L 2>/dev/null || echo "No GPU visible"
 
-srun julia --project=. -t "$SLURM_CPUS_PER_TASK" DD_converge.jl
+srun julia --project=. -t "$SLURM_CPUS_PER_TASK" DD_converge.jl "$@"
 
 echo "Finished $(date)"

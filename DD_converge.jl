@@ -26,9 +26,12 @@ include("converge_common.jl")
 δ₀        = 1e-4   # δ of the ε sweep
 stop_time = parse(Float64, get(ENV, "STOP_TIME", "10"))   # the paper compares with its reference at t = 10
 
+sweep_name = ARGS[1]
 data_dir  = get(ENV, "DATA_DIR", "Data")
 plots_dir = get(ENV, "PLOTS_DIR", "Plots")
 reference_path = get(ENV, "REFERENCE", joinpath(data_dir, "reference", "DD_reference.jld2"))
+data_path = joinpath(data_dir, sweep_name)
+plots_path = joinpath(plots_dir, sweep_name)
 
 run_convergence(run_DD, "DD"; ε_values, δ_values, ε₀, δ₀, stop_time,
-                data_dir, plots_dir, reference_path, interface = true)
+                data_path, plots_path, reference_path, interface = true)

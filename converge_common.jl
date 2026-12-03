@@ -27,7 +27,7 @@ end
 Run `runs[n]` with `runfunc`, writing to `dir`, unless it already finished with the same
 `stop_time` (and not `overwrite`). Heat is tracked only for `heat_run`. Errors propagate.
 """
-function run_one(runfunc, prefix, runs, n; stop_time, dir, heat_run, overwrite = false)
+function run_one(runfunc, prefix, runs, n; stop_time, data_dir, heat_run, overwrite = false)
     ε, δ = runs[n]
     path = final_path(dir, prefix, ε, δ)
     tag = @sprintf("[%d/%d] ε = %.3e, δ = %.1e", n, length(runs), ε, δ)
@@ -38,7 +38,7 @@ function run_one(runfunc, prefix, runs, n; stop_time, dir, heat_run, overwrite =
     @info "$tag: starting"
     elapsed = @elapsed runfunc(; ε, δ, stop_time,
                                  filename = run_name(prefix, ε, δ),
-                                 data_dir = dir,
+                                 data_dir = data_dir,
                                  field_interval = nothing,
                                  integrals_interval = nothing,
                                  track_heat = (ε, δ) == heat_run)
@@ -417,13 +417,12 @@ function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, st
 
     runs = unique(vcat([(Float64(ε), Float64(δ₀)) for ε in ε_values], [(Float64(ε₀), Float64(δ)) for δ in δ_values]))
     heat_run = (Float64(maximum(ε_values)), Float64(δ₀))
-    dir = joinpath(data_dir, "converge")
-    mkpath(dir)
+    mkpath(data_dir)
 
     if haskey(ENV, "SLURM_ARRAY_TASK_ID")
         task = parse(Int, ENV["SLURM_ARRAY_TASK_ID"])
         task_max = parse(Int, get(ENV, "SLURM_ARRAY_TASK_MAX", string(task)))
-        return run_task(runfunc, prefix, runs, task, task_max; stop_time, dir, heat_run, overwrite)
+        return run_task(runfunc, prefix, runs, task, task_max; stop_time, data_dir, heat_run, overwrite)
     end
 
     @info "$prefix convergence: no SLURM_ARRAY_TASK_ID, so analysing the finished runs only"

@@ -9,6 +9,7 @@ output/
 slurm-*.out
 /Data
 /Plots
+/Logs
 
 # editor/OS clutter
 .vscode/
