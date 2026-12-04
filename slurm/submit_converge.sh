@@ -7,7 +7,7 @@ set -euo pipefail
 
 # ---- Settings ----
 prefix=DD          # DD or Cylinder: submits slurm/${prefix}_converge.sh
-sweep_name="hom_256" # name of Data, Plots, and Logs subdirectories
+sweep_name="imp_512" # name of Data, Plots, and Logs subdirectories
 array=1-5          # one task per (ε, δ) run; must cover every run in cross_runs
 sim_args=(--partition=blackwell --gres=gpu:1)        # sbatch args for the simulations only, e.g. (--partition=<gpu-partition> --gres=gpu:1)
 common_args=()     # sbatch args for both jobs, e.g. (--export=ALL,STOP_TIME=1)
