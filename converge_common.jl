@@ -35,14 +35,21 @@ function run_one(runfunc, prefix, runs, n; stop_time, data_dir, heat_run, overwr
         @info "$tag: already complete, skipping ($path)"
         return nothing
     end
+    # Otherwise a forced rerun would resume from a stale checkpoint
+    overwrite && rm(joinpath(data_dir, run_name(prefix, ε, δ) * "_checkpoint.jld2"); force = true)
     @info "$tag: starting"
-    elapsed = @elapsed runfunc(; ε, δ, stop_time,
-                                 filename = run_name(prefix, ε, δ),
-                                 data_dir = data_dir,
-                                 field_interval = nothing,
-                                 integrals_interval = nothing,
-                                 track_heat = (ε, δ) == heat_run)
-    @info @sprintf("%s: finished in %.1f s", tag, elapsed)
+    result = nothing
+    elapsed = @elapsed result = runfunc(; ε, δ, stop_time,
+                                          filename = run_name(prefix, ε, δ),
+                                          data_dir = data_dir,
+                                          field_interval = nothing,
+                                          integrals_interval = nothing,
+                                          track_heat = (ε, δ) == heat_run)
+    if isnothing(result)   # run_DD returns nothing when it stops at its wall-time limit
+        @info @sprintf("%s: paused at the wall-time limit after %.1f s (checkpoint saved)", tag, elapsed)
+    else
+        @info @sprintf("%s: finished in %.1f s", tag, elapsed)
+    end
     return nothing
 end
 
@@ -413,7 +420,12 @@ Cross sweep (each ε at δ₀, each δ at ε₀) with `runfunc` (run_DD or run_C
 """
 function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, stop_time,
                          data_dir, plots_dir, reference_path, interface = false,
-                         overwrite = parse(Bool, get(ENV, "OVERWRITE", "false")))
+                         overwrite = parse(Bool, get(ENV, "OVERWRITE", "false")),
+                         segment = length(ARGS) ≥ 2 ? parse(Int, ARGS[2]) : 1)
+
+    # Segments ≥ 2 of a chained submission (submit_converge.sh) continue the runs of segment 1,
+    # so OVERWRITE only takes effect in segment 1
+    overwrite = overwrite && segment == 1
 
     runs = unique(vcat([(Float64(ε), Float64(δ₀)) for ε in ε_values], [(Float64(ε₀), Float64(δ)) for δ in δ_values]))
     heat_run = (Float64(maximum(ε_values)), Float64(δ₀))

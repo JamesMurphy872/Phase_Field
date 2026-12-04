@@ -4,7 +4,8 @@
 #
 # `julia --project=. DD.jl` runs one simulation with the defaults of run_DD; plot it afterwards
 # with DD_plot.jl. DD_converge.jl instead includes this file (with AS_LIBRARY = true) and calls
-# run_DD for many (ε, δ). Environment overrides: ARCH, STOP_TIME, DATA_DIR.
+# run_DD for many (ε, δ). Environment overrides: ARCH, STOP_TIME, DATA_DIR, WALL_TIME_LIMIT
+# (wall-clock seconds; see the checkpoint/restart note in run_DD).
 
 using Oceananigans
 using Printf
@@ -12,6 +13,7 @@ using JLD2
 using Oceananigans.Operators
 using Oceananigans.Diagnostics: NaNChecker               # not exported at top level
 using Oceananigans.Architectures: on_architecture        # not exported at top level
+using Oceananigans.OutputWriters: checkpoint             # not exported at top level
 using CUDA   # loads Oceananigans' CUDA extension so GPU() is available
 
 # Architecture: ARCH=GPU or ARCH=CPU forces a choice; otherwise use a GPU if a working one is visible
@@ -62,7 +64,8 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
                   data_dir = get(ENV, "DATA_DIR", "Data"),
                   field_interval = 0.02,
                   integrals_interval = 0.01,
-                  track_heat = true)
+                  track_heat = true,
+                  wall_time_limit = parse(Float64, get(ENV, "WALL_TIME_LIMIT", "Inf")))          # wall-clock s
 
     Lx = 4
     Nx = 256
@@ -120,7 +123,7 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
     Δz  = minimum_zspacing(grid)
     # Explicit RK3 + 2D diffusion is stable only for κΔt/Δ² ≲ 0.31, so use 0.2 on the smallest spacing
     Δt₀ = min(τ/4, 0.2*min(Δx, Δz)^2/max(ν, κ, μ, κφ))
-    simulation = Simulation(model, Δt = Δt₀, stop_time = stop_time)
+    simulation = Simulation(model, Δt = Δt₀, stop_time = stop_time, wall_time_limit = wall_time_limit)
     conjure_time_step_wizard!(simulation, IterationInterval(10);
                               cfl = 0.5, diffusive_cfl = 0.25, max_Δt = min(0.5 * min(Δx, Δz) * ε / μ, τ/4))
                                                                # synthetic advective CFL and smooth relaxation
@@ -164,11 +167,16 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
 
     mkpath(data_dir)
 
+    # Checkpoint/restart: when the run stops at wall_time_limit it writes data_dir/<filename>_checkpoint.jld2.
+    # If that file exists, this call resumes from it (appending to the output files) instead of starting at t = 0.
+    ckpt_path = joinpath(data_dir, filename * "_checkpoint.jld2")
+    resuming = isfile(ckpt_path)
+
     if !isnothing(field_interval)
         simulation.output_writers[:fields] = JLD2Writer(model, (; u, w, T, S, φ); filename = filename * ".jld2",
                                                         dir = data_dir,
                                                         schedule = TimeInterval(field_interval),
-                                                        overwrite_files = true)
+                                                        overwrite_files = !resuming)
     end
 
     # Heat and salt budget time series (plotted by DD_plot.jl)
@@ -177,10 +185,28 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
                                                            filename = filename * "_integrals.jld2",
                                                            dir = data_dir,
                                                            schedule = TimeInterval(integrals_interval),
-                                                           overwrite_files = true)
+                                                           overwrite_files = !resuming)
+    end
+
+    # salt0 and H₀ above come from the initial condition, so they are the right baselines after a restart too
+    if resuming
+        set!(simulation; checkpoint = ckpt_path)
+        # Simulation.Δt is not checkpointed; continue from the last step instead of Δt₀
+        isfinite(model.clock.last_Δt) && (simulation.Δt = model.clock.last_Δt)
+        @info @sprintf("Resumed from checkpoint at iteration %d, t = %.4f, Δt = %.2e",
+                       iteration(simulation), time(simulation), simulation.Δt)
     end
 
     run!(simulation)
+
+    if time(simulation) < stop_time
+        simulation.run_wall_time >= wall_time_limit ||
+            error(@sprintf("Simulation stopped at t = %.4f before stop_time = %g (NaN?)", time(simulation), stop_time))
+        checkpoint(simulation; filepath = ckpt_path)
+        @info @sprintf("Wall-time limit reached at t = %.4f (iteration %d); checkpoint saved to %s, run again to continue",
+                       time(simulation), iteration(simulation), ckpt_path)
+        return nothing
+    end
 
     compute!(salt_integral)
     salt1 = sum(salt_integral)
@@ -215,6 +241,9 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
             file["heat1"] = sum(H)
         end
     end
+
+    # The run is complete, so its checkpoint is no longer needed
+    rm(ckpt_path; force = true)
 
     return final_path
 end
