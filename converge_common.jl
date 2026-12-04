@@ -438,7 +438,7 @@ function run_convergence(runfunc, prefix; ε_values, δ_values, ε₀, δ₀, st
     end
 
     @info "$prefix convergence: no SLURM_ARRAY_TASK_ID, so analysing the finished runs only"
-    return analyse_convergence(prefix, runs; ε₀, δ₀, stop_time, dir, heat_run,
+    return analyse_convergence(prefix, runs; ε₀, δ₀, stop_time, heat_run,
                                data_dir, plots_dir, reference_path, interface)
 end
 
@@ -449,12 +449,13 @@ Load every finished run, print and save the salt leakage (and the single heat le
 and vs δ (at ε₀) to `plots_dir/prefix_errors_delta.png`, and normalised spatial error maps at
 the largest and smallest ε to `plots_dir/prefix_spatial_errors.png`.
 """
-function analyse_convergence(prefix, runs; ε₀, δ₀, stop_time, dir, heat_run,
+function analyse_convergence(prefix, runs; ε₀, δ₀, stop_time, heat_run,
                              data_dir, plots_dir, reference_path, interface = false)
     mkpath(plots_dir)
-    res = load_results(prefix, runs; stop_time, dir, heat_run)
+    res = load_results(prefix, runs; stop_time, dir=data_dir, heat_run)
     print_summary(res, ε₀, δ₀)
 
+    # Only saves intrinsic values, no errors wrt reference
     jldsave(joinpath(data_dir, prefix * "_converge_summary.jld2");
             ε = res.ε, δ = res.δ, salt_leakage = res.salt,
             heat_leakage = res.heat, heat_ε = heat_run[1], heat_δ = heat_run[2],

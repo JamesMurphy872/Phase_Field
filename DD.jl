@@ -68,7 +68,7 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
                   wall_time_limit = parse(Float64, get(ENV, "WALL_TIME_LIMIT", "Inf")))          # wall-clock s
 
     Lx = 4
-    Nx = 256
+    Nx = 512
     Lz = 2
     Δz = (5/16)*ε
     Nz = round(Int, Lz/Δz)
@@ -94,11 +94,13 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
     S_forcing = Forcing(S_forcing_func, discrete_form=true, parameters=p)
 
     κφ = 6*γ*κ/(5*ε*L)   # effective φ diffusivity
+    κs = (T = κ, S = μ, φ = κφ)
 
     model = NonhydrostaticModel(grid;
                   tracers = (:T, :S, :φ), # only valid naming convention when using SeawaterBuoyancy()
                   tracer_advection = (T = Centered(), S = Centered(), φ = nothing),
-                  closure = ScalarDiffusivity(ν = ν, κ = (T = κ, S = μ, φ = κφ )),
+                  closure = (HorizontalScalarDiffusivity(ν = ν, κ = κs), 
+                    VerticalScalarDiffusivity(VerticallyImplicitTimeDiscretization(); ν = ν, κ = κs)),
                   forcing = (u=u_forcing, v=v_forcing, w=w_forcing, T=T_forcing, S=S_forcing, φ=φ_forcing),
                   coriolis = FPlane(latitude = 0),
                   boundary_conditions = (; u = u_bcs),
@@ -121,7 +123,14 @@ function run_DD(; ε = 1e-2, δ = 1e-4, stop_time = 15,
     τ = (β*ε)^2/ν
     Δx  = Lx / Nx
     Δz  = minimum_zspacing(grid)
-    # Explicit RK3 + 2D diffusion is stable only for κΔt/Δ² ≲ 0.31, so use 0.2 on the smallest spacing
+    rate_φ = 6κ*γ/(5L*ε^3)
+    max_Δt = min(τ/4, 0.5*Δz*ε/μ, 1/rate_φ)
+    Δt₀    = min(max_Δt, 0.5*Δx^2/max(ν, κ, μ, κφ)) 
+    
+    simulation = Simulation(model; Δt = Δt₀, stop_time)
+    conjure_time_step_wizard!(simulation, IterationInterval(10);
+                          cfl = 0.5, diffusive_cfl = 0.5, max_Δt)
+
     Δt₀ = min(τ/4, 0.2*min(Δx, Δz)^2/max(ν, κ, μ, κφ))
     simulation = Simulation(model, Δt = Δt₀, stop_time = stop_time, wall_time_limit = wall_time_limit)
     conjure_time_step_wizard!(simulation, IterationInterval(10);
